@@ -121,3 +121,17 @@ gates. The package remains a core preview, not a verified production distributed
 - 84 standalone cases, zero failures or runtime diagnostics on PHP 8.4.24;
   all 60 PHP source/test files passed lint. No execution-level retry or
   automatic heartbeat is claimed. Composer/PHPUnit/PHPStan CI is separate.
+
+## Indexed schedule selection
+
+- Four additional scenarios were written first. The new heap API case failed on
+  the missing class; the three public behavior controls passed on the baseline.
+  All four pass with the index and hybrid bounded query. The independent map
+  oracle exercises 12,000 randomized heap mutations/reads, including ordered
+  prefixes and early traversal abandonment. A second oracle compares 6,000
+  mixed registration, pause, resume, retirement, replacement and planning
+  operations against independently sorted authoritative snapshots. Other cases
+  cover 2,000 tied binary IDs, exact snapshot identity and rejection semantics.
+- 88 standalone scenarios, zero failures or runtime diagnostics, PHP 8.4.24.
+  The standalone performance harness compares the same workloads against the
+  previous checkout; see [performance.md](performance.md). CI is separate.

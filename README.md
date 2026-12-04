@@ -339,6 +339,26 @@ cross-process overlap, fencing, lease renewal and start deadlines; publishing
 under a lease cannot guarantee that a remote worker has finished. The core
 never attempts to interrupt arbitrary PHP code.
 
+## MemoryStore performance
+
+The reference adapter indexes active, non-exhausted schedule cursors. Small
+due queries traverse a bounded heap frontier, while larger requested fractions
+use native sorting; empty due queries do not scan registrations. The index is
+updated together with each state transition and does not change ordering,
+snapshot identity or the semantics of rejected plans. It costs additional
+memory and registration/update work; measure the actual workload.
+
+The standalone benchmark runs each profile in a separate process:
+
+```sh
+php -d opcache.enable_cli=0 benchmarks/MemoryStore.php due-empty 10000
+php -d opcache.enable_cli=0 benchmarks/MemoryStore.php due-first 10000
+php -d opcache.enable_cli=0 benchmarks/MemoryStore.php due-batch 10000
+```
+
+See [the measurements](docs/performance.md) for before/after profiles and their
+limitations. No timing threshold is used as a correctness test.
+
 ## Verification
 
 ```sh

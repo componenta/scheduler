@@ -282,8 +282,14 @@ port with the same transition and identity guarantees, using real transactional
 storage. Delivery still requires an idempotent downstream effect boundary.
 
 The reference store is process-local, count-bounded (defaults 10,000 schedules,
-10,000 tombstones, and 10,000 pending plus failed entries; not a byte budget), scans and
-sorts due state, and scans pending entries. A durable adapter should index active due cursors and
+10,000 tombstones, and 10,000 pending plus failed entries; not a byte budget).
+Active schedules with a non-null cursor have an indexed minimum heap ordered
+by exact UTC seconds and binary task ID. Registration, pause, resume,
+replacement, retirement and commit maintain this derived index in the same
+in-memory transition. Due reads do not modify it: small queries traverse a
+bounded frontier, while large requested fractions use native sorting of
+eligible indexed keys. An empty due query is constant-time in the number of
+registrations. Pending entries are still scanned in rotation order. A durable adapter should index active due cursors and
 pending availability and use bounded SQL queries. Capacity tuning is caller-owned.
 A production adapter must specify cleanup, retention, authorization, error
 mapping, ownership tokens, transactional failure and actual database isolation.

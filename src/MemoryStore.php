@@ -6,6 +6,7 @@ namespace Componenta\Scheduler;
 
 use Componenta\Scheduler\Exception\CapacityException;
 use Componenta\Scheduler\Exception\ScheduleContractException;
+use Componenta\Scheduler\Internal\IndexedMinHeap;
 use Componenta\Scheduler\Internal\PendingOccurrence;
 use Componenta\Scheduler\Internal\Time;
 use DateTimeImmutable;
@@ -18,6 +19,7 @@ final class MemoryStore implements ScheduleStoreInterface, OutboxStoreInterface,
     public const MAX_LEASE_SECONDS = 604800;
     /** @var array<string, ScheduleState> */
     private array $states = [];
+    private readonly IndexedMinHeap $dueIndex;
     /** @var array<string, string|null> Generation tombstone with optional successor ID. */
     private array $retired = [];
     /** @var array<string, PendingOccurrence> */
@@ -39,6 +41,7 @@ final class MemoryStore implements ScheduleStoreInterface, OutboxStoreInterface,
         if ($maxDeliveryAttempts !== null && $maxDeliveryAttempts < 1) {
             throw new InvalidArgumentException('Delivery attempt limit must be positive.');
         }
+        $this->dueIndex = new IndexedMinHeap();
     }
 
     private function __clone() {}
@@ -72,7 +75,7 @@ final class MemoryStore implements ScheduleStoreInterface, OutboxStoreInterface,
             throw new CapacityException('Schedule capacity exhausted.');
         }
         // Each store owns its own immutable snapshots, even if a caller reuses the initial value.
-        $this->states[$key] = new ScheduleState($initial->task, 0, $initial->nextRun);
+        $this->putState($key, new ScheduleState($initial->task, 0, $initial->nextRun));
         return true;
     }
 
@@ -107,6 +110,7 @@ final class MemoryStore implements ScheduleStoreInterface, OutboxStoreInterface,
         // schedule releases application resources when the last reference dies.
         $this->retired[$key] = null;
         unset($this->states[$key]);
+        $this->dueIndex->remove($key);
         return RetirementResult::Retired;
     }
 
@@ -136,7 +140,8 @@ final class MemoryStore implements ScheduleStoreInterface, OutboxStoreInterface,
         // No collaborator calls between writes. Net registered count is unchanged.
         $this->retired[$key] = $newId;
         unset($this->states[$key]);
-        $this->states[$newKey] = $replacement;
+        $this->dueIndex->remove($key);
+        $this->putState($newKey, $replacement);
         return ReplacementResult::Replaced;
     }
 
@@ -155,7 +160,7 @@ final class MemoryStore implements ScheduleStoreInterface, OutboxStoreInterface,
             return false;
         }
         if ($state->paused !== $paused) {
-            $this->states[$key] = new ScheduleState($state->task, self::nextRevision($state), $state->nextRun, $paused);
+            $this->putState($key, new ScheduleState($state->task, self::nextRevision($state), $state->nextRun, $paused));
         }
         return true;
     }
@@ -165,13 +170,24 @@ final class MemoryStore implements ScheduleStoreInterface, OutboxStoreInterface,
         if ($limit < 1 || $limit > Scheduler::MAX_SCHEDULES_PER_TICK) {
             throw new InvalidArgumentException('Invalid due limit.');
         }
-        $now = Time::at(Time::second($at));
+        $now = Time::second($at);
         $due = [];
-        foreach ($this->states as $state) {
-            if (!$state->paused && $state->nextRun !== null && $state->nextRun <= $now) { $due[] = $state; }
+        foreach ($this->dueIndex->prefix($now, $limit) as $key) {
+            $due[] = $this->states[$key];
         }
-        usort($due, static fn (ScheduleState $a, ScheduleState $b): int => ($a->nextRun <=> $b->nextRun) ?: strcmp($a->task->id, $b->task->id));
-        return array_slice($due, 0, $limit);
+        return $due;
+    }
+
+    /** Update the authoritative snapshot and its derived index without callbacks. */
+    private function putState(string $key, ScheduleState $state): void
+    {
+        $this->states[$key] = $state;
+        if ($state->paused || $state->nextRun === null) {
+            $this->dueIndex->remove($key);
+        } else {
+            // ScheduleState normalizes the date to a native exact UTC instant.
+            $this->dueIndex->set($key, $state->nextRun->getTimestamp());
+        }
     }
 
     public function commit(SchedulePlan $plan): CommitResult
@@ -198,7 +214,7 @@ final class MemoryStore implements ScheduleStoreInterface, OutboxStoreInterface,
         foreach ($staged as $id => $entry) {
             $this->outbox[$id] = $entry;
         }
-        $this->states[$key] = $next;
+        $this->putState($key, $next);
         return CommitResult::Committed;
     }
 
