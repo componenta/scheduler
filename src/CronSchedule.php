@@ -11,10 +11,14 @@ use Componenta\Scheduler\Internal\Time;
 use DateTimeImmutable;
 use DateTimeZone;
 
-/** Five-field calendar cron. Nonexistent wall times skip; repeated wall times both fire. */
+/** Five-field calendar cron with explicit offset-transition policies. */
 final readonly class CronSchedule implements ScheduleInterface
 {
     private const WINDOW = 32 * 86400;
+    // With named-zone offsets in [-86400, 86400], every alternative UTC
+    // representation of a local time lies within two days of the candidate.
+    private const OFFSET_BOUND = 86400;
+    private const CONTEXT = 2 * self::OFFSET_BOUND + 1;
     private const HORIZON = 146097 * 86400; // one Gregorian 400-year cycle
     private const MONTHS = ['JAN'=>1,'FEB'=>2,'MAR'=>3,'APR'=>4,'MAY'=>5,'JUN'=>6,'JUL'=>7,'AUG'=>8,'SEP'=>9,'OCT'=>10,'NOV'=>11,'DEC'=>12];
     private const DAYS = ['SUN'=>0,'MON'=>1,'TUE'=>2,'WED'=>3,'THU'=>4,'FRI'=>5,'SAT'=>6];
@@ -28,8 +32,12 @@ final readonly class CronSchedule implements ScheduleInterface
     /** @var non-empty-list<int> sorted wall seconds within a day */
     private array $times;
 
-    public function __construct(string $expression, DateTimeZone $timezone = new DateTimeZone('UTC'))
-    {
+    public function __construct(
+        string $expression,
+        DateTimeZone $timezone = new DateTimeZone('UTC'),
+        public CronGapPolicy $gapPolicy = CronGapPolicy::Skip,
+        public CronFoldPolicy $foldPolicy = CronFoldPolicy::Both,
+    ) {
         if (strlen($expression) > 1024) {
             throw new InvalidScheduleException('Cron expression exceeds 1024 bytes.');
         }
@@ -68,19 +76,36 @@ final readonly class CronSchedule implements ScheduleInterface
         }
     }
 
-    public static function daily(int $hour, int $minute, DateTimeZone $timezone = new DateTimeZone('UTC')): self
-    {
-        return new self("$minute $hour * * *", $timezone);
+    public static function daily(
+        int $hour,
+        int $minute,
+        DateTimeZone $timezone = new DateTimeZone('UTC'),
+        CronGapPolicy $gapPolicy = CronGapPolicy::Skip,
+        CronFoldPolicy $foldPolicy = CronFoldPolicy::Both,
+    ): self {
+        return new self("$minute $hour * * *", $timezone, $gapPolicy, $foldPolicy);
     }
 
-    public static function weekly(int $dayOfWeek, int $hour, int $minute, DateTimeZone $timezone = new DateTimeZone('UTC')): self
-    {
-        return new self("$minute $hour * * $dayOfWeek", $timezone);
+    public static function weekly(
+        int $dayOfWeek,
+        int $hour,
+        int $minute,
+        DateTimeZone $timezone = new DateTimeZone('UTC'),
+        CronGapPolicy $gapPolicy = CronGapPolicy::Skip,
+        CronFoldPolicy $foldPolicy = CronFoldPolicy::Both,
+    ): self {
+        return new self("$minute $hour * * $dayOfWeek", $timezone, $gapPolicy, $foldPolicy);
     }
 
-    public static function monthly(int $dayOfMonth, int $hour, int $minute, DateTimeZone $timezone = new DateTimeZone('UTC')): self
-    {
-        return new self("$minute $hour $dayOfMonth * *", $timezone);
+    public static function monthly(
+        int $dayOfMonth,
+        int $hour,
+        int $minute,
+        DateTimeZone $timezone = new DateTimeZone('UTC'),
+        CronGapPolicy $gapPolicy = CronGapPolicy::Skip,
+        CronFoldPolicy $foldPolicy = CronFoldPolicy::Both,
+    ): self {
+        return new self("$minute $hour $dayOfMonth * *", $timezone, $gapPolicy, $foldPolicy);
     }
 
     public function nextRunAfter(DateTimeImmutable $after): ?DateTimeImmutable
@@ -118,6 +143,9 @@ final readonly class CronSchedule implements ScheduleInterface
     /** Search chronological constant-offset segments, not ambiguous local DateTime parsing. */
     private function window(int $low, int $high, bool $forward): ?int
     {
+        if ($this->gapPolicy !== CronGapPolicy::Skip || $this->foldPolicy !== CronFoldPolicy::Both) {
+            return $this->policyWindow($low, $high, $forward);
+        }
         $transitions = $this->timezone->getTransitions($low, $high + 1);
         if ($transitions === false) {
             $offset = $this->timezone->getOffset(Time::at($low));
@@ -136,6 +164,113 @@ final readonly class CronSchedule implements ScheduleInterface
             $wall = $this->local($left + $offset, $right + $offset, $forward);
             if ($wall !== null) {
                 return $wall - $offset;
+            }
+        }
+        return null;
+    }
+
+    /** Search with enough offset context to resolve folds across query/window boundaries. */
+    private function policyWindow(int $low, int $high, bool $forward): ?int
+    {
+        $end = $high + self::CONTEXT;
+        $transitions = $this->timezone->getTransitions($low - self::CONTEXT, $end + 1);
+        if ($transitions === false) {
+            $offset = $this->timezone->getOffset(Time::at($low));
+            $wall = $this->local($low + $offset, $high + $offset, $forward);
+            return $wall === null ? null : $wall - $offset;
+        }
+
+        $segments = [];
+        foreach ($transitions as $i => $transition) {
+            $offset = $transition['offset'];
+            if ($offset < -self::OFFSET_BOUND || $offset > self::OFFSET_BOUND) {
+                throw new SearchLimitException('Named timezone offset exceeds policy search domain.');
+            }
+            $left = $transition['ts'];
+            $right = ($transitions[$i + 1]['ts'] ?? ($end + 1)) - 1;
+            if ($left <= $right) {
+                $segments[] = [$left, $right, $offset];
+            }
+        }
+        $indexes = array_keys($segments);
+        if (!$forward) {
+            $indexes = array_reverse($indexes);
+        }
+        foreach ($indexes as $i) {
+            [$start, $end, $offset] = $segments[$i];
+            $left = max($low, $start);
+            $right = min($high, $end);
+            if ($left > $right) {
+                continue;
+            }
+            $ranges = [[$left + $offset, $right + $offset]];
+            if ($this->foldPolicy !== CronFoldPolicy::Both) {
+                foreach ($segments as $j => [$otherLeft, $otherRight, $otherOffset]) {
+                    if ($j === $i ||
+                        ($this->foldPolicy === CronFoldPolicy::Earlier && $j > $i) ||
+                        ($this->foldPolicy === CronFoldPolicy::Later && $j < $i)) {
+                        continue;
+                    }
+                    $ranges = self::subtract($ranges, $otherLeft + $otherOffset, $otherRight + $otherOffset);
+                }
+            }
+            $wall = $this->localInRanges($ranges, $forward);
+            $candidate = $wall === null ? null : $wall - $offset;
+            // All matching absent wall times in a forward jump map to its first
+            // valid instant. The result remains a set of UTC instants, so a
+            // coinciding normal run or multiple missing times contribute only one.
+            if ($this->gapPolicy === CronGapPolicy::AtTransition && $i > 0 && $start === $left) {
+                $priorOffset = $segments[$i - 1][2];
+                if ($offset > $priorOffset && ($forward || $candidate === null)) {
+                    $missing = [[$start + $priorOffset, $start + $offset - 1]];
+                    foreach ($segments as [$otherLeft, $otherRight, $otherOffset]) {
+                        $missing = self::subtract($missing, $otherLeft + $otherOffset, $otherRight + $otherOffset);
+                    }
+                    if ($this->localInRanges($missing, true) !== null) {
+                        $candidate = $start;
+                    }
+                }
+            }
+            if ($candidate !== null) {
+                return $candidate;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Remove an inclusive interval from sorted disjoint inclusive intervals.
+     * @param list<array{int, int}> $ranges
+     * @return list<array{int, int}>
+     */
+    private static function subtract(array $ranges, int $low, int $high): array
+    {
+        $result = [];
+        foreach ($ranges as [$left, $right]) {
+            if ($right < $low || $left > $high) {
+                $result[] = [$left, $right];
+                continue;
+            }
+            if ($left < $low) {
+                $result[] = [$left, $low - 1];
+            }
+            if ($right > $high) {
+                $result[] = [$high + 1, $right];
+            }
+        }
+        return $result;
+    }
+
+    /** @param list<array{int, int}> $ranges */
+    private function localInRanges(array $ranges, bool $forward): ?int
+    {
+        if (!$forward) {
+            $ranges = array_reverse($ranges);
+        }
+        foreach ($ranges as [$low, $high]) {
+            $candidate = $this->local($low, $high, $forward);
+            if ($candidate !== null) {
+                return $candidate;
             }
         }
         return null;

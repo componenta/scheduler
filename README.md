@@ -109,13 +109,38 @@ ranges, `*`, `*/step`, range steps and the documented standard calendar macros
 (`@hourly`, `@daily`, `@midnight`, `@weekly`, `@monthly`, `@yearly`, `@annually`).
 Sunday is 0 or 7. Both day predicates must match if either day field contains
 `*`; if neither contains `*`, the two day predicates are ORed. Other fields
-always intersect. Missing local times are skipped; repeated local times yield
-both distinct UTC instants. Monthly day 31 skips shorter months. No shell
+always intersect. By default missing local times are skipped and repeated local
+times yield both distinct UTC instants. Monthly day 31 skips shorter months. No shell
 commands, seconds field, wrapping ranges, `L`, `W`, `#`, `?`, `@reboot`, or
 randomized fields. A step is 1..99 and applies only to `*` or an ascending
 range. Expressions are capped at 1024 bytes. Queries search at most one Gregorian
 400-year cycle; if the search cannot prove exhaustion and finds no occurrence,
 `SearchLimitException` is thrown instead of falsely returning `null`.
+
+### Calendar offset transitions
+
+Both the constructor and `daily/weekly/monthly` factories accept independent
+`gapPolicy: CronGapPolicy` and `foldPolicy: CronFoldPolicy` parameters.
+
+| Policy | Meaning |
+| --- | --- |
+| `CronGapPolicy::Skip` (default) | Omit nonexistent matching local times. |
+| `CronGapPolicy::AtTransition` | Map all matching missing local times in a forward jump to the first instant after the jump. |
+| `CronFoldPolicy::Both` (default) | Keep all distinct absolute representations of a matching repeated local time. |
+| `CronFoldPolicy::Earlier` | Keep only its earliest absolute representation. |
+| `CronFoldPolicy::Later` | Keep only its latest absolute representation. |
+| `CronFoldPolicy::Skip` | Omit ambiguous matching local times. |
+
+For example, `CronSchedule::daily(2, 30, new DateTimeZone('Europe/Stockholm'),
+gapPolicy: CronGapPolicy::AtTransition, foldPolicy: CronFoldPolicy::Earlier)`
+chooses a single occurrence on a spring-forward or fall-back day. Gap mapping
+is a set union: multiple missing wall times and a matching ordinary run at the
+same transition instant yield one UTC occurrence. It is not a shift of every
+missing wall time by the offset difference. Calendar predicates apply to the
+original missing wall time. Non-hour and date-line offset changes follow the
+same rules, whether or not a transition is labelled DST. Fixed offsets do not
+have gaps or folds. Both search directions use the same set of UTC instants.
+See [contracts](docs/contracts.md#cron-offset-policies) for bounds.
 
 ## Missed runs
 

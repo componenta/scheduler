@@ -38,6 +38,38 @@ precision guarantees, and propagate collaborator errors. The inner schedule
 must remain deterministic and immutable. Composition with cron preserves the
 UTC identity of both occurrences in an ambiguous local-time fold.
 
+## Cron offset policies
+
+A cron expression selects local wall labels with whole-minute precision. A
+local label may have zero, one or multiple absolute representations in the
+zone. The default policies (`Skip` gap, `Both` fold) preserve the original
+behavior. `Earlier` / `Later` keep the minimum / maximum absolute instant
+for an ambiguous matching label; fold `Skip` keeps none. A unique label is
+always kept. This selection is independent of the direction and window of a
+query, including queries exactly at a transition or inside a fold.
+
+Gap `AtTransition` adds the UTC instant of a forward offset jump if at least
+one missing label in that jump satisfies the original calendar predicates and
+has no actual representation. Multiple such labels map to one instant, also
+deduplicated against any natural selected occurrence at that instant. Offset
+changes need not be multiples of an hour or minute: the resulting UTC instant
+may have nonzero seconds. `AtTransition` does not generate an execution for
+each missing minute, nor shift them individually by the gap duration.
+
+Nondefault policies search constant-offset segments with extra context on both
+sides. For IANA named-zone offsets in [-86400, 86400] seconds, every alternative
+representation lies within 172800 seconds of the instant being considered.
+The algorithm uses 172801 seconds of context and subtracts overlapping wall
+ranges before querying the calendar. It rejects a larger observed named-zone
+offset with `SearchLimitException`. Fixed-offset zones are handled directly.
+This supports standard PHP tzdb (locally inspected offsets for all available
+named zones between 1970 and 2400 ranged from -43200 to 50400 seconds). A custom
+or modified timezone database with offsets outside that range is not supported
+by the nondefault policy path. The default search path remains unchanged.
+Absolute results are still restricted to the existing supported epoch; nearby
+context outside it is used only to resolve wall-label ambiguity. The 400-year
+query search horizon and explicit exhaustion behavior remain unchanged.
+
 ## Registration
 
 - The caller supplies a unique generation ID, a handler alias, an opaque byte

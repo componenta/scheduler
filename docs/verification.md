@@ -54,3 +54,22 @@ Linux PHP 8.4/8.5 and Windows PHP 8.4, standalone tests, Composer validation and
 installation, PHPUnit and PHPStan. These results belong to the initial commit,
 not subsequent changes. The standalone tests do not substitute for the release
 gates. The package remains a core preview, not a verified production distributed scheduler.
+
+## Offset-transition policies
+
+- Six behavior scenarios were added before the implementation and failed on the
+  missing policy API. All six passed after implementing the two policy enums and
+  the offset-context search. Two additional tests (historical second offsets and
+  the independent enumeration oracle) passed.
+- 57 standalone cases, zero failures or diagnostics on PHP 8.4.24. All 49
+  PHP source/test files passed lint. The independent DST oracle compares 960
+  next/previous query pairs around ten transitions in six named zones under all
+  eight policy combinations. Separate controls cover fractional seconds, epoch
+  endpoints, fixed offsets, calendar predicates, and one outbox occurrence when
+  gap mapping and a natural run coincide.
+- Available named-zone offsets in the local tzdb from 1970 to 2400 (including
+  context near the epoch start) range from -43200 to 50400 seconds. The policy
+  algorithm's supported named-zone offset envelope is [-86400, 86400]. This is
+  a runtime inspection, not a proof about every future or modified tzdb.
+- The previous commit's CI passed. Composer/PHPUnit/PHPStan for this change
+  require its own CI result; no local coverage or mutation result is asserted.
