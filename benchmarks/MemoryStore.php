@@ -7,7 +7,7 @@ declare(strict_types=1);
 $profile = $argv[1] ?? '';
 $count = filter_var($argv[2] ?? '', FILTER_VALIDATE_INT, ['options' => ['min_range' => 1, 'max_range' => 100000]]);
 $root = $argv[3] ?? dirname(__DIR__);
-if ($count === false || !in_array($profile, ['due-empty', 'due-sparse', 'due-first', 'due-batch', 'register', 'busy-poll', 'drain'], true)) {
+if ($count === false || !in_array($profile, ['due-empty', 'due-sparse', 'due-first', 'due-batch', 'register', 'busy-poll', 'sparse-claim', 'drain', 'expire-drain'], true)) {
     fwrite(STDERR, "Usage: php benchmarks/MemoryStore.php PROFILE COUNT [SOURCE_ROOT]\n");
     exit(2);
 }
@@ -17,7 +17,8 @@ use Componenta\Scheduler\{MemoryStore, OnceSchedule, ScheduledTask, ScheduleStat
 use Psr\Clock\ClockInterface;
 
 $clock = new class implements ClockInterface {
-    public function now(): DateTimeImmutable { return new DateTimeImmutable('@1000'); }
+    public int $second = 1000;
+    public function now(): DateTimeImmutable { return new DateTimeImmutable('@' . $this->second); }
 };
 $store = new MemoryStore($clock, outboxCapacity: $count, scheduleCapacity: $count);
 $at = new DateTimeImmutable('@1000');
@@ -38,19 +39,23 @@ $insert = static function () use ($store, $profile, $count, $at, $future, $past)
     }
 };
 $iterations = match ($profile) {
-    'due-empty', 'due-sparse', 'due-first', 'busy-poll' => 300,
+    'due-empty', 'due-sparse', 'due-first', 'busy-poll', 'sparse-claim' => 300,
     'due-batch' => 30,
     default => 1,
 };
 if ($profile !== 'register') { $insert(); }
-if (in_array($profile, ['busy-poll', 'drain'], true)) {
+if (in_array($profile, ['busy-poll', 'sparse-claim', 'drain', 'expire-drain'], true)) {
     $scheduler = new Scheduler($store, $clock);
     do { $report = $scheduler->tick(1000, 1); } while ($report->examined !== 0);
     if ($store->pendingCount !== $count) { throw new RuntimeException('Incomplete staging.'); }
-    if ($profile === 'busy-poll') {
+    if (in_array($profile, ['busy-poll', 'sparse-claim', 'expire-drain'], true)) {
+        $last = null;
         for ($i = 0; $i < $count; ++$i) {
-            if ($store->claim(60) === null) { throw new RuntimeException('Incomplete claiming.'); }
+            $last = $store->claim(60);
+            if ($last === null) { throw new RuntimeException('Incomplete claiming.'); }
         }
+        if ($profile === 'sparse-claim' && ($last === null || !$store->release($last))) { throw new RuntimeException('Cannot release last item.'); }
+        if ($profile === 'expire-drain') { $clock->second = 1060; }
     }
 }
 $heapBefore = memory_get_usage(false) - $baseline;
@@ -70,6 +75,13 @@ for ($i = 0; $i < $iterations; ++$i) {
         case 'busy-poll':
             if ($store->claim(60) !== null) { throw new RuntimeException('Busy item was reclaimed.'); }
             break;
+        case 'sparse-claim':
+            $delivery = $store->claim(60);
+            if ($delivery === null || $last === null || $delivery->occurrence !== $last->occurrence || !$store->release($delivery)) {
+                throw new RuntimeException('Incorrect sparse acquisition.');
+            }
+            break;
+        case 'expire-drain':
         case 'drain':
             for ($n = 0; $n < $count; ++$n) {
                 $delivery = $store->claim(60);

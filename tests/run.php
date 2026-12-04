@@ -20,7 +20,8 @@ require __DIR__ . '/delivery.php';
 require __DIR__ . '/failures.php';
 require __DIR__ . '/publication.php';
 require __DIR__ . '/indexes.php';
-$cases = array_merge(\Componenta\Scheduler\Tests\cases(), \Componenta\Scheduler\Tests\oracleCases(), \Componenta\Scheduler\Tests\lifecycleCases(), \Componenta\Scheduler\Tests\scheduleCases(), \Componenta\Scheduler\Tests\dstCases(), \Componenta\Scheduler\Tests\exclusionCases(), \Componenta\Scheduler\Tests\deliveryCases(), \Componenta\Scheduler\Tests\failureCases(), \Componenta\Scheduler\Tests\publicationCases(), \Componenta\Scheduler\Tests\indexCases());
+require __DIR__ . '/outbox-index.php';
+$cases = array_merge(\Componenta\Scheduler\Tests\cases(), \Componenta\Scheduler\Tests\oracleCases(), \Componenta\Scheduler\Tests\lifecycleCases(), \Componenta\Scheduler\Tests\scheduleCases(), \Componenta\Scheduler\Tests\dstCases(), \Componenta\Scheduler\Tests\exclusionCases(), \Componenta\Scheduler\Tests\deliveryCases(), \Componenta\Scheduler\Tests\failureCases(), \Componenta\Scheduler\Tests\publicationCases(), \Componenta\Scheduler\Tests\indexCases(), \Componenta\Scheduler\Tests\outboxIndexCases());
 $failed = 0;
 foreach ($cases as $name => $case) {
     try { $case(); echo "PASS $name\n"; } catch (Throwable $e) { ++$failed; fwrite(STDERR, "FAIL $name: {$e->getMessage()}\n"); }

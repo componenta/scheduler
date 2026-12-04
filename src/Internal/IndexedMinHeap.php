@@ -62,6 +62,11 @@ final class IndexedMinHeap
         }
     }
 
+    public function contains(string $key): bool
+    {
+        return isset($this->positions[$key]);
+    }
+
     public function firstAtOrBefore(int $max): ?string
     {
         $first = $this->keys[0] ?? null;

@@ -289,8 +289,17 @@ replacement, retirement and commit maintain this derived index in the same
 in-memory transition. Due reads do not modify it: small queries traverse a
 bounded frontier, while large requested fractions use native sorting of
 eligible indexed keys. An empty due query is constant-time in the number of
-registrations. Pending entries are still scanned in rotation order. A durable adapter should index active due cursors and
-pending availability and use bounded SQL queries. Capacity tuning is caller-owned.
+registrations. Pending entries use separate indexed heaps for future eligibility
+and ready rotation order. Each pending entry has exactly one index membership;
+claim promotes entries due by the monotonic observed store time, then considers
+ready entries in the same insertion/rotation order as the original scan.
+Renewal and release retain position, successful acquisition rotates to the end,
+acknowledgement/quarantine remove the entry, and redrive appends it. Promotion
+changes only derived state, so failure during preparation of a claim cannot
+partially quarantine entries. Index priorities are internal and can be rebased
+without changing order or public counters. A durable adapter should index active
+due cursors and pending availability and use bounded SQL queries. Capacity
+tuning is caller-owned.
 A production adapter must specify cleanup, retention, authorization, error
 mapping, ownership tokens, transactional failure and actual database isolation.
 

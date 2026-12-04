@@ -46,3 +46,54 @@ through its test bootstrap; this permits the exact same workload to compare
 revisions without changing their source. Profiles validate result counts and
 report JSON with timings and heap measurements. Use independent processes and
 multiple repetitions for a stronger comparison.
+
+## Pending outbox index
+
+Two indexed minimum heaps and a stable internal rotation-order map retain
+exactly one heap entry per pending occurrence. Waiting priority is
+`max(availableAt, leaseUntil ?? 0)` in microseconds. The ready heap uses
+insertion/rotation sequence, not time priority; time only controls eligibility.
+Renew/release preserve order, claim rotates, redrive appends, and terminal
+transitions remove. Both heaps have explicit deletion and updating; there are
+no lazy stale entries. Order counters are rebased at integer exhaustion without
+changing order. The monotonic readiness watermark is derived from the store's
+lease clock, not a second clock or a new timing authority.
+
+When no waiting entries become eligible and no ready entries exist, claim
+selection is O(1). Mutations cost O(log n). A claim that promotes p waiting
+entries costs O(p log n) for the promotion; it prepares only the eligible
+exhausted prefix before a successful acquisition, matching the old scan's
+quarantine behavior. Prefix traversal uses O(k) temporary space for k visited
+ready entries; successful selection and quarantine remove each committed entry
+from its index. Mass expiry can incur substantial one-off work. Failed claim
+preparation may leave derived readiness promoted, but never changes pending or
+failed records, counters, tokens or order. The store's clock high-water mark
+still advances as before. No collaborator is called during index mutation.
+
+### Local comparison
+
+Same PHP 8.4.24 runtime and fresh-process methodology as above. Baseline is
+`36b40bf` (schedule index present, pending index absent). The polling and sparse
+acquisition measurements are means over 300 operations; each drain measurement
+is a complete batch timed once, excluding registration, staging and (for expired
+drains) initial acquisition. Results are workload-dependent, not a universal
+throughput claim. The sparse case leaves the last occurrence eligible among
+leased items and repeatedly claims/releases it without changing store time.
+
+| Pending | Profile | Before | Indexed |
+| ---: | --- | ---: | ---: |
+| 1,000 | All busy, poll | 33.1 µs | 1.5 µs |
+| 1,000 | Sparse claim/release | 46.6 µs | 8.8 µs |
+| 1,000 | Drain | 9.01 ms | 10.67 ms |
+| 1,000 | Drain after simultaneous expiry | 8.97 ms | 13.15 ms |
+| 10,000 | All busy, poll | 329 µs | 1.46 µs |
+| 10,000 | Sparse claim/release | 426 µs | 9.87 µs |
+| 10,000 | Drain | 435.78 ms | 117.41 ms |
+| 10,000 | Drain after simultaneous expiry | 427.82 ms | 182.49 ms |
+
+Retained heap for the 10,000 busy case: 19,927,848 → 23,737,128 bytes relative
+to the empty store (approximately +19%). The 1,000-entry full drain and mass
+expiry workloads are slower (~18% and ~47% respectively). The index primarily
+benefits large or heavily leased workloads; it is not intended as a speedup for
+every scenario. See the standalone script for the exact operation mix. For a
+distributed deployment measure the actual persistent adapter separately.

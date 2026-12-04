@@ -346,7 +346,12 @@ due queries traverse a bounded heap frontier, while larger requested fractions
 use native sorting; empty due queries do not scan registrations. The index is
 updated together with each state transition and does not change ordering,
 snapshot identity or the semantics of rejected plans. It costs additional
-memory and registration/update work; measure the actual workload.
+memory and registration/update work; measure the actual workload. Outbox claims
+use separate indexes for waiting deadlines and ready rotation order. Empty
+polls do not scan all busy entries; after promotion, eligible entries retain
+insertion/rotation order, not deadline order. Renewal, release, quarantine and
+redrive maintain the indexes. Mass expiry may promote many entries in one poll;
+the index increases retained memory and may slow small uncontended workloads.
 
 The standalone benchmark runs each profile in a separate process:
 
@@ -354,6 +359,9 @@ The standalone benchmark runs each profile in a separate process:
 php -d opcache.enable_cli=0 benchmarks/MemoryStore.php due-empty 10000
 php -d opcache.enable_cli=0 benchmarks/MemoryStore.php due-first 10000
 php -d opcache.enable_cli=0 benchmarks/MemoryStore.php due-batch 10000
+php -d opcache.enable_cli=0 benchmarks/MemoryStore.php busy-poll 10000
+php -d opcache.enable_cli=0 benchmarks/MemoryStore.php sparse-claim 10000
+php -d opcache.enable_cli=0 benchmarks/MemoryStore.php expire-drain 10000
 ```
 
 See [the measurements](docs/performance.md) for before/after profiles and their

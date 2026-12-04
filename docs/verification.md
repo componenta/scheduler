@@ -135,3 +135,21 @@ gates. The package remains a core preview, not a verified production distributed
 - 88 standalone scenarios, zero failures or runtime diagnostics, PHP 8.4.24.
   The standalone performance harness compares the same workloads against the
   previous checkout; see [performance.md](performance.md). CI is separate.
+
+## Indexed pending outbox
+
+- Four additional scenarios were written first. The new internal index case
+  failed on the missing class; all three public behavior controls passed on the
+  baseline. All pass after implementation. The multi-occurrence model checks
+  9,000 randomized registration, claim, renew, release, acknowledge, quarantine,
+  redrive and discard transitions using an independent insertion-ordered map,
+  including stale handles and clock rollback. Explicit cases cover order versus
+  deadline, counter rebasing, 2,000 leases and mass expiry. Existing regression
+  cases still verify the no-partial-quarantine guarantee on claim failure.
+- 92 standalone scenarios, zero failures or runtime diagnostics, PHP 8.4.24.
+  The benchmark compares busy polls, sparse acquisition and full drains on 1,000
+  and 10,000 entries. The tradeoffs are documented in [performance.md](performance.md).
+- The first schedule-index CI run passed the runtime suites on all platforms but
+  reported three PHPStan list-assignment diagnostics. The dense internal array
+  annotation was corrected in a separate commit without suppressions or changes
+  to behavior. The final index CI result is a separate release gate.

@@ -7,6 +7,7 @@ namespace Componenta\Scheduler;
 use Componenta\Scheduler\Exception\CapacityException;
 use Componenta\Scheduler\Exception\ScheduleContractException;
 use Componenta\Scheduler\Internal\IndexedMinHeap;
+use Componenta\Scheduler\Internal\PendingIndex;
 use Componenta\Scheduler\Internal\PendingOccurrence;
 use Componenta\Scheduler\Internal\Time;
 use DateTimeImmutable;
@@ -24,6 +25,7 @@ final class MemoryStore implements ScheduleStoreInterface, OutboxStoreInterface,
     private array $retired = [];
     /** @var array<string, PendingOccurrence> */
     private array $outbox = [];
+    private readonly PendingIndex $pendingIndex;
     /** @var array<string, FailedOccurrence> */
     private array $failed = [];
     private int $leaseClock = 0;
@@ -42,6 +44,7 @@ final class MemoryStore implements ScheduleStoreInterface, OutboxStoreInterface,
             throw new InvalidArgumentException('Delivery attempt limit must be positive.');
         }
         $this->dueIndex = new IndexedMinHeap();
+        $this->pendingIndex = new PendingIndex();
     }
 
     private function __clone() {}
@@ -212,7 +215,7 @@ final class MemoryStore implements ScheduleStoreInterface, OutboxStoreInterface,
             $staged[$occurrence->id] = new PendingOccurrence($occurrence, Time::MIN);
         }
         foreach ($staged as $id => $entry) {
-            $this->outbox[$id] = $entry;
+            $this->appendPending($id, $entry);
         }
         $this->putState($key, $next);
         return CommitResult::Committed;
@@ -223,10 +226,8 @@ final class MemoryStore implements ScheduleStoreInterface, OutboxStoreInterface,
         self::validateDelay($leaseSeconds, 1);
         $now = $this->observeLeaseClock();
         $exhausted = [];
-        foreach ($this->outbox as $id => $entry) {
-            if ($entry->availableAt > $now || ($entry->leaseUntil !== null && $entry->leaseUntil > $now)) {
-                continue;
-            }
+        foreach ($this->pendingIndex->eligible($now) as $id) {
+            $entry = $this->outbox[$id];
             if ($this->maxDeliveryAttempts !== null && $entry->attempts >= $this->maxDeliveryAttempts) {
                 // The last acquisition token stays available after release but
                 // without a live deadline it grants no authority. Derive a distinct
@@ -254,8 +255,7 @@ final class MemoryStore implements ScheduleStoreInterface, OutboxStoreInterface,
             $this->quarantine($exhausted);
             // Rotate the acquired item behind other pending entries. A poison
             // occurrence cannot indefinitely monopolize a finite eligible set.
-            unset($this->outbox[$id]);
-            $this->outbox[$id] = $claimed;
+            $this->appendPending($id, $claimed);
             $this->claimSequence = $sequence;
             return $delivery;
         }
@@ -268,8 +268,27 @@ final class MemoryStore implements ScheduleStoreInterface, OutboxStoreInterface,
     {
         foreach ($exhausted as $id => $failure) {
             $this->failed[$id] = $failure;
-            unset($this->outbox[$id]);
+            $this->removePending($id);
         }
+    }
+
+    /** Update authoritative entries and their derived index without callbacks. */
+    private function appendPending(string $id, PendingOccurrence $entry): void
+    {
+        $this->outbox[$id] = $entry;
+        $this->pendingIndex->append($id, max($entry->availableAt, $entry->leaseUntil ?? 0));
+    }
+
+    private function updatePending(string $id, PendingOccurrence $entry): void
+    {
+        $this->outbox[$id] = $entry;
+        $this->pendingIndex->update($id, max($entry->availableAt, $entry->leaseUntil ?? 0));
+    }
+
+    private function removePending(string $id): void
+    {
+        unset($this->outbox[$id]);
+        $this->pendingIndex->remove($id);
     }
 
     public function failure(string $occurrenceId): ?FailedOccurrence
@@ -306,7 +325,7 @@ final class MemoryStore implements ScheduleStoreInterface, OutboxStoreInterface,
         }
         $entry = new PendingOccurrence($stored->occurrence, Time::MIN);
         unset($this->failed[$id]);
-        $this->outbox[$id] = $entry;
+        $this->appendPending($id, $entry);
         return true;
     }
 
@@ -333,7 +352,7 @@ final class MemoryStore implements ScheduleStoreInterface, OutboxStoreInterface,
         $until = max($entry->leaseUntil, self::deadline($now, $leaseSeconds));
         $renewed = new Delivery($entry->occurrence, $entry->token, Time::atMicroseconds($until), $entry->attempts);
         if ($until !== $entry->leaseUntil) {
-            $this->outbox[$id] = new PendingOccurrence($entry->occurrence, $entry->availableAt, $entry->token, $until, $entry->attempts);
+            $this->updatePending($id, new PendingOccurrence($entry->occurrence, $entry->availableAt, $entry->token, $until, $entry->attempts));
         }
         return $renewed;
     }
@@ -346,7 +365,7 @@ final class MemoryStore implements ScheduleStoreInterface, OutboxStoreInterface,
         if (!self::owns($entry, $delivery, $now)) {
             return false;
         }
-        unset($this->outbox[$id]);
+        $this->removePending($id);
         return true;
     }
 
@@ -359,7 +378,7 @@ final class MemoryStore implements ScheduleStoreInterface, OutboxStoreInterface,
         if ($entry === null || !self::owns($entry, $delivery, $now)) {
             return false;
         }
-        $this->outbox[$id] = new PendingOccurrence($entry->occurrence, self::deadline($now, $delaySeconds), token: $entry->token, attempts: $entry->attempts);
+        $this->updatePending($id, new PendingOccurrence($entry->occurrence, self::deadline($now, $delaySeconds), token: $entry->token, attempts: $entry->attempts));
         return true;
     }
 
