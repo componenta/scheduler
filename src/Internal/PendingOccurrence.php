@@ -14,5 +14,6 @@ final readonly class PendingOccurrence
         public int $availableAt,
         public ?string $token = null,
         public ?int $leaseUntil = null,
+        public int $attempts = 0,
     ) {}
 }

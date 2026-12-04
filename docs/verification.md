@@ -86,3 +86,14 @@ gates. The package remains a core preview, not a verified production distributed
   interval using bounded underlying lookups rather than enumerating its runs.
 - The preceding DST commit passed CI on PHP 8.4/8.5 Linux and PHP 8.4 Windows,
   including Composer, PHPUnit and PHPStan. CI for this change is separate.
+
+## Lease renewal and delivery attempts
+
+- Six additional scenarios were written first; all failed on the missing API.
+  After implementing renewal and acquisition counters, all passed. A 3,000-step
+  independent model exercises claim, renew and delayed release, stale handles
+  and backwards clock samples. Explicit controls cover fractional deadlines,
+  overflow rejection, foreign authorities and retention of the original token.
+- 70 standalone cases, zero failures or runtime diagnostics on PHP 8.4.24;
+  all 53 PHP source/test files passed lint. The preceding exclusions commit
+  passed its CI matrix; this change requires its own Composer/PHPUnit/PHPStan CI.

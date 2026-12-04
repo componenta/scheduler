@@ -7,9 +7,19 @@ namespace Componenta\Scheduler;
 interface OutboxStoreInterface
 {
     /** Atomically claim one available occurrence for 1..604800 seconds, or return null.
-     * Every acquisition receives a fresh token. Expiration uses the store's time authority.
+     * Every acquisition receives a fresh token and increments the occurrence's attempt
+     * count, beginning at one. Expiration uses the store's time authority.
      */
     public function claim(int $leaseSeconds): ?Delivery;
+
+    /**
+     * Extend the current unexpired claim to max(existing deadline, store time + lease).
+     * The same token and attempt are retained; earlier snapshots of this acquisition
+     * remain valid until release, acknowledgement or expiry. Return null if stale.
+     * Duration is 1..604800 seconds. No mutation on invalid input or stale ownership.
+     * A remote exception may mean unknown renewal; it does not prove ownership.
+     */
+    public function renew(Delivery $delivery, int $leaseSeconds): ?Delivery;
 
     /** Remove only if the token is current and the lease is strictly unexpired.
      * False means stale, expired or absent; no mutation to the occurrence.

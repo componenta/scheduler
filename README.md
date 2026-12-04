@@ -249,6 +249,16 @@ A claim uses an opaque token and a store-authoritative microsecond deadline.
 Acknowledgement and release require that the token still owns an unexpired
 claim. At the exact expiry instant it is stale. An expired or explicitly released
 item can be claimed again under a fresh token with the same occurrence ID.
+`Delivery::$attempt` counts acquisitions, starting at one, including claims lost
+to crashes. Release preserves the counter. `renew($delivery, $leaseSeconds)`
+extends the live lease to the greater of its current deadline and store time
+plus the requested duration, returning a fresh immutable snapshot or null for
+stale ownership. It neither increments attempts nor rotates the acquisition
+token; old snapshots of that acquisition remain valid until release,
+acknowledgement or expiry. The actual deadline is store-owned, not the snapshot
+property. Renewal is cooperative: callers using the store directly can renew;
+`OutboxPublisher::publishOne()` does not automatically renew while a dispatcher
+is running.
 `OutboxPublisher::publishOne()` returns `Idle`, `Published` or `LeaseLost`.
 Exceptions from the dispatcher are propagated unchanged and the claim expires
 for redelivery. A store exception can mean an unknown settlement. `Published`

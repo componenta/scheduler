@@ -13,10 +13,13 @@ final readonly class Delivery
 {
     public DateTimeImmutable $leaseUntil;
 
-    public function __construct(public Occurrence $occurrence, public string $token, DateTimeImmutable $leaseUntil)
+    public function __construct(public Occurrence $occurrence, public string $token, DateTimeImmutable $leaseUntil, public int $attempt = 1)
     {
         if ($token === '') {
             throw new InvalidArgumentException('Lease token cannot be empty.');
+        }
+        if ($attempt < 1) {
+            throw new InvalidArgumentException('Delivery attempt must be positive.');
         }
         $this->leaseUntil = Time::atMicroseconds(Time::microseconds($leaseUntil));
     }

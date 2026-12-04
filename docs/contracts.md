@@ -194,13 +194,25 @@ schedule, a prior schedule's committed outbox rows remain recoverable.
 
 `claim(leaseSeconds)` atomically acquires one available item (duration 1..604800
 seconds). The returned `Delivery` contains the exact immutable occurrence,
-unique token, and expiry (microsecond precision). Time must be sourced at the
+unique token, acquisition attempt (positive, starting at one), and expiry
+(microsecond precision). Every successful claim increments the attempt; release
+and renewal preserve it. Time must be sourced at the
 state owner, not from a caller's supplied deadline. An adapter may rotate or
 otherwise order eligible items; global FIFO is not promised. A valid claim
 excludes another valid claim for that same item, not the underlying external
 business effect after expiry. `acknowledge` and `release` verify both token and
 strict deadline atomically. Release defers eligibility relative to store time;
 a delay of zero is immediately eligible. At equality the old token is stale.
+`renew(delivery, leaseSeconds)` checks current ownership using the store's time
+and the occurrence ID/token, not caller-supplied attempt or expiry fields. A
+valid renewal returns a snapshot with the same token, occurrence and attempt,
+and the deadline `max(currentDeadline, storeTime + leaseSeconds)`. It cannot
+shorten the lease. A stale/expired/absent claim returns null without mutation;
+invalid duration or overflow throws without altering the claim. An exception
+from a remote store can be an unknown outcome, not proof of continued ownership.
+All handles to the same acquisition remain valid after renewal while its actual
+lease is unexpired; a subsequent claim rotates its token. No implicit heartbeat
+or interruption of the downstream work is promised.
 If a collaborator throws after an uncertain publish, no acknowledgement is
 attempted; the lease allows recovery with exactly the same ID. `LeaseLost` means
 downstream acceptance returned but the local acknowledgment was stale; another

@@ -205,13 +205,14 @@ final class MemoryStore implements ScheduleStoreInterface, OutboxStoreInterface
                 continue;
             }
             $until = self::deadline($now, $leaseSeconds);
-            if ($this->claimSequence === PHP_INT_MAX) {
-                throw new CapacityException('Claim sequence exhausted.');
+            if ($this->claimSequence === PHP_INT_MAX || $entry->attempts === PHP_INT_MAX) {
+                throw new CapacityException('Claim sequence or attempt counter exhausted.');
             }
             $sequence = $this->claimSequence + 1;
             $token = bin2hex(random_bytes(16)) . ':' . $sequence;
-            $delivery = new Delivery($entry->occurrence, $token, Time::atMicroseconds($until));
-            $claimed = new PendingOccurrence($entry->occurrence, $entry->availableAt, $token, $until);
+            $attempt = $entry->attempts + 1;
+            $delivery = new Delivery($entry->occurrence, $token, Time::atMicroseconds($until), $attempt);
+            $claimed = new PendingOccurrence($entry->occurrence, $entry->availableAt, $token, $until, $attempt);
             // Rotate the acquired item behind other pending entries. A poison
             // occurrence cannot indefinitely monopolize a finite eligible set.
             unset($this->outbox[$id]);
@@ -220,6 +221,23 @@ final class MemoryStore implements ScheduleStoreInterface, OutboxStoreInterface
             return $delivery;
         }
         return null;
+    }
+
+    public function renew(Delivery $delivery, int $leaseSeconds): ?Delivery
+    {
+        self::validateDelay($leaseSeconds, 1);
+        $now = $this->observeLeaseClock();
+        $id = $delivery->occurrence->id;
+        $entry = $this->outbox[$id] ?? null;
+        if ($entry === null || $entry->token === null || $entry->leaseUntil === null || !self::owns($entry, $delivery, $now)) {
+            return null;
+        }
+        $until = max($entry->leaseUntil, self::deadline($now, $leaseSeconds));
+        $renewed = new Delivery($entry->occurrence, $entry->token, Time::atMicroseconds($until), $entry->attempts);
+        if ($until !== $entry->leaseUntil) {
+            $this->outbox[$id] = new PendingOccurrence($entry->occurrence, $entry->availableAt, $entry->token, $until, $entry->attempts);
+        }
+        return $renewed;
     }
 
     public function acknowledge(Delivery $delivery): bool
@@ -243,7 +261,7 @@ final class MemoryStore implements ScheduleStoreInterface, OutboxStoreInterface
         if ($entry === null || !self::owns($entry, $delivery, $now)) {
             return false;
         }
-        $this->outbox[$id] = new PendingOccurrence($entry->occurrence, self::deadline($now, $delaySeconds));
+        $this->outbox[$id] = new PendingOccurrence($entry->occurrence, self::deadline($now, $delaySeconds), attempts: $entry->attempts);
         return true;
     }
 
