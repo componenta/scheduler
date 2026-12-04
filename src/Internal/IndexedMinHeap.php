@@ -13,7 +13,7 @@ namespace Componenta\Scheduler\Internal;
  */
 final class IndexedMinHeap
 {
-    /** @var list<string> */
+    /** @var array<int, string> Dense zero-based heap; indexed writes replace existing slots. */
     private array $keys = [];
     /** @var array<string, int> */
     private array $positions = [];
