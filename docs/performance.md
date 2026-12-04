@@ -97,3 +97,30 @@ expiry workloads are slower (~18% and ~47% respectively). The index primarily
 benefits large or heavily leased workloads; it is not intended as a speedup for
 every scenario. See the standalone script for the exact operation mix. For a
 distributed deployment measure the actual persistent adapter separately.
+
+## PHPBench subjects
+
+`composer bench` runs PHPBench 1.7+ with the configuration in
+`phpbench.json.dist`, using the actual Composer autoloader. See the [PHPBench
+attribute reference](https://phpbench.readthedocs.io/en/latest/annotributes.html)
+and [runner guide](https://phpbench.readthedocs.io/en/latest/guides/benchmark-runner.html).
+
+| Class | Subjects | Variants |
+| --- | --- | --- |
+| ScheduleBench | Interval pair, dense/sparse cron pair, repeated local time pair, large exclusion jump, catch-up batch, latest backlog | Fixed calendar and elapsed queries |
+| MemoryStoreBench | Empty/first/ten/1,000 due queries, all-busy polling, sparse claim/release, drain, drain after simultaneous expiry | 1,000 and 10,000 records |
+
+Fixture creation is outside timed subjects. Each subject uses five iterations;
+revolutions vary with cost. The two destructive drain subjects execute one
+revolution per fresh iteration. Do not enable warmup or override their
+revolutions above one, because the next execution would observe a drained
+store. Sparse claim/release rotates the same single eligible occurrence;
+attempts increase intentionally with the unlimited profile. The reported time
+includes the lightweight result validation in the benchmark subject. Calendar
+lookup pairs report the cost of both directions together. Drain reports the
+whole batch, not a single claim.
+
+`composer bench:smoke` executes one iteration and revolution of all 23 variants
+without timing thresholds. CI runs it on Linux/PHP 8.4. Use the existing
+standalone script for before/after comparisons and retained heap estimates;
+PHPBench measures isolated samples rather than replacing those scenarios.

@@ -367,6 +367,18 @@ php -d opcache.enable_cli=0 benchmarks/MemoryStore.php expire-drain 10000
 See [the measurements](docs/performance.md) for before/after profiles and their
 limitations. No timing threshold is used as a correctness test.
 
+For repeated isolated measurements using PHPBench (development dependency):
+
+```sh
+composer bench
+composer bench:smoke
+```
+
+The full run measures schedules, planning and indexed storage operations at
+1,000 and 10,000 entries. The smoke run uses one revolution/iteration per
+subject variant, without timing assertions. Destructive drain subjects require
+a fresh fixture per revolution: do not override their revolution count above one.
+
 ## Adapter conformance
 
 The optional `Componenta\Scheduler\Testing` namespace exposes portable,

@@ -167,3 +167,18 @@ gates. The package remains a core preview, not a verified production distributed
 - The preceding indexed-outbox commit passed its three-platform CI matrix.
   The current commit has its own CI gate. These portable scenarios do not
   replace real-database transaction and crash-recovery tests.
+
+## PHPBench integration
+
+- The first portable-conformance CI run passed the runtime suites but PHPStan
+  reported five diagnostics from remembered return values on stateful store
+  methods. The storage ports now explicitly declare `@phpstan-impure`,
+  preserving the runtime contract without suppressing analysis errors. See
+  [PHPStan's returned-value analysis](https://phpstan.org/blog/remembering-and-forgetting-returned-values).
+- Added seven schedule/planner subjects and eight storage subjects, each
+  storage subject at two sizes. Direct invocation of all 23 subject variants
+  (including setup and result validation) passed on PHP 8.4.24, as did the
+  103 standalone contract scenarios. Direct invocation is not a PHPBench
+  runner measurement. Composer and the actual benchmark runner were not
+  available locally. CI has a one-iteration smoke check for PHPBench, with
+  no performance thresholds.
