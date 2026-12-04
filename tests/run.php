@@ -10,19 +10,8 @@ set_error_handler(static function (int $severity, string $message, string $file,
     throw new ErrorException($message, 0, $severity, $file, $line);
 });
 require __DIR__ . '/bootstrap.php';
-require __DIR__ . '/cases.php';
-require __DIR__ . '/oracles.php';
-require __DIR__ . '/lifecycle.php';
-require __DIR__ . '/schedules.php';
-require __DIR__ . '/dst.php';
-require __DIR__ . '/exclusions.php';
-require __DIR__ . '/delivery.php';
-require __DIR__ . '/failures.php';
-require __DIR__ . '/publication.php';
-require __DIR__ . '/indexes.php';
-require __DIR__ . '/outbox-index.php';
-require __DIR__ . '/conformance.php';
-$cases = array_merge(\Componenta\Scheduler\Tests\cases(), \Componenta\Scheduler\Tests\oracleCases(), \Componenta\Scheduler\Tests\lifecycleCases(), \Componenta\Scheduler\Tests\scheduleCases(), \Componenta\Scheduler\Tests\dstCases(), \Componenta\Scheduler\Tests\exclusionCases(), \Componenta\Scheduler\Tests\deliveryCases(), \Componenta\Scheduler\Tests\failureCases(), \Componenta\Scheduler\Tests\publicationCases(), \Componenta\Scheduler\Tests\indexCases(), \Componenta\Scheduler\Tests\outboxIndexCases(), \Componenta\Scheduler\Tests\conformanceCases());
+require __DIR__ . '/suite.php';
+$cases = \Componenta\Scheduler\Tests\suiteCases();
 $failed = 0;
 foreach ($cases as $name => $case) {
     try { $case(); echo "PASS $name\n"; } catch (Throwable $e) { ++$failed; fwrite(STDERR, "FAIL $name: {$e->getMessage()}\n"); }

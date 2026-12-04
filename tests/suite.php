@@ -1,0 +1,49 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Componenta\Scheduler\Tests;
+
+use Closure;
+use LogicException;
+
+require_once __DIR__ . '/cases.php';
+require_once __DIR__ . '/oracles.php';
+require_once __DIR__ . '/lifecycle.php';
+require_once __DIR__ . '/schedules.php';
+require_once __DIR__ . '/dst.php';
+require_once __DIR__ . '/exclusions.php';
+require_once __DIR__ . '/delivery.php';
+require_once __DIR__ . '/failures.php';
+require_once __DIR__ . '/publication.php';
+require_once __DIR__ . '/indexes.php';
+require_once __DIR__ . '/outbox-index.php';
+require_once __DIR__ . '/conformance.php';
+require_once __DIR__ . '/guards.php';
+
+/**
+ * @param array<string, Closure(): void> ...$groups
+ * @return non-empty-array<string, Closure(): void>
+ */
+function mergeCases(array ...$groups): array
+{
+    $cases = [];
+    foreach ($groups as $group) {
+        foreach ($group as $name => $case) {
+            if (!is_string($name) || $name === '' || !$case instanceof Closure || isset($cases[$name])) {
+                throw new LogicException('Invalid or duplicate contract scenario name: ' . $name);
+            }
+            $cases[$name] = $case;
+        }
+    }
+    if ($cases === []) {
+        throw new LogicException('Contract suite must not be empty.');
+    }
+    return $cases;
+}
+
+/** @return non-empty-array<string, Closure(): void> */
+function suiteCases(): array
+{
+    return mergeCases(cases(), oracleCases(), lifecycleCases(), scheduleCases(), dstCases(), exclusionCases(), deliveryCases(), failureCases(), publicationCases(), indexCases(), outboxIndexCases(), conformanceCases(), guardCases());
+}

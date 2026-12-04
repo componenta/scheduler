@@ -182,3 +182,50 @@ gates. The package remains a core preview, not a verified production distributed
   runner measurement. Composer and the actual benchmark runner were not
   available locally. CI has a one-iteration smoke check for PHPBench, with
   no performance thresholds.
+
+## Boundary and calendar test audit
+
+The published index and conformance/benchmark head `8ec1d462e493588c42db82212e5c974cda6508bd`
+passed [CI run 47439628271](https://github.com/componenta/scheduler/actions/runs/47439628271).
+On PHP 8.4.24 the exact baseline tree (8591d0e103ca8117f77fabc352d5ff1e4306b7a9)
+passed 103 standalone scenarios. The expanded suite passes 116, with zero
+failures or diagnostics; all 72 source, test and benchmark PHP files pass lint.
+
+New checks exercise the public construction boundaries (including accepted
+maximums), a fixed occurrence-ID golden vector, malformed due responses with
+no partial writes, one clock sample per tick, independent Gregorian leap-day
+enumeration of all 97 leap years in 2000–2399 in both search directions, cron
+macros/grammar, and callback dispatch. The standalone and PHPUnit runners now
+share a scenario registry that rejects empty suites and duplicate scenario
+names across groups instead of silently overwriting cases.
+
+A targeted mutation experiment used 15 isolated, syntax-valid source changes,
+each run with the previous and expanded standalone suite. The previous suite
+rejected two; the expanded suite rejected 14 initially. The escaped annual
+macro mutation prompted an additional non-December observation, after which
+that mutation was also rejected. No mutant was counted merely for a syntax
+error, diagnostic, or timeout. This intentionally selected sample is not a
+representative mutation score or a substitute for an exhaustive Infection run.
+
+| Mutation | Original suite detected | Expanded checks detected |
+| --- | --- | --- |
+| Ignore handler alias validation | No | Yes |
+| Reject a payload of exactly 1 MiB | No | Yes |
+| Accept grace with non-Skip policies | No | Yes |
+| Change occurrence hash namespace version | No | Yes |
+| Accept a plan containing 1,001 distinct run times | No | Yes |
+| Accept an associative plan run array | No | Yes |
+| Allow a run equal to the new cursor | No | Yes |
+| Allow an empty plan to advance only to observed time | No | Yes |
+| Accept an associative due response | No | Yes |
+| Reject the valid maximum tick limit | Yes | Yes |
+| Accept an empty lease token | No | Yes |
+| Accept a zero delivery attempt | Yes | Yes |
+| Remove the cron expression length limit | No | Yes |
+| Make the annual cron alias monthly | No | Yes (additional case) |
+| Drop callback invocation | No | Yes |
+
+The mutation experiment was executed in disposable copies, one change at a
+time. The original source was not modified; all named scenarios subsequently
+passed on the unmodified implementation. These checks cover no real database
+or broker behavior. Composer and coverage drivers were unavailable locally.
