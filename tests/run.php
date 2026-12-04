@@ -12,7 +12,8 @@ set_error_handler(static function (int $severity, string $message, string $file,
 require __DIR__ . '/bootstrap.php';
 require __DIR__ . '/cases.php';
 require __DIR__ . '/oracles.php';
-$cases = array_merge(\Componenta\Scheduler\Tests\cases(), \Componenta\Scheduler\Tests\oracleCases());
+require __DIR__ . '/lifecycle.php';
+$cases = array_merge(\Componenta\Scheduler\Tests\cases(), \Componenta\Scheduler\Tests\oracleCases(), \Componenta\Scheduler\Tests\lifecycleCases());
 $failed = 0;
 foreach ($cases as $name => $case) {
     try { $case(); echo "PASS $name\n"; } catch (Throwable $e) { ++$failed; fwrite(STDERR, "FAIL $name: {$e->getMessage()}\n"); }

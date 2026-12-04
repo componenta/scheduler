@@ -21,6 +21,13 @@ PSR-20 signature because Composer and vendor dependencies are unavailable.
    unordered due batches. Both failed before the corrections, then passed.
    Total: 32 named cases, zero failures and diagnostics.
 5. PHP lint for all source/test PHP files. No syntax errors.
+6. Lifecycle extension: eight new tests written before the methods existed,
+   including a 4,000-operation independent model and a real Fiber race between
+   replacement and planning. All eight failed in the first run; all 40 cases
+   passed after the implementation (zero diagnostics). Two further controls
+   verify direct-store validation and observable lifecycle state at old schedule
+   destruction. Final total: 42 scenarios, zero failures or diagnostics. All 43
+   source/test PHP files passed syntax checking.
 
 The counts above are query pairs/traces, not PHPUnit test counts, coverage or
 mutation scores. Minute-oracle zones use modern whole-minute offsets; separate
@@ -34,7 +41,10 @@ DST fold. The model tests are finite sampled evidence, not proof for all inputs.
 - Coverage and mutation testing. No percentage is asserted.
 - Stable publication/release, durable store and actual queue/CQRS integration.
 
-Composer was not installed in the runtime and external DNS for getcomposer.org
-failed. A GitHub workflow is included but has not run. The standalone tests do
-not substitute for the release gates. The package is a working core preview,
-not a verified production distributed scheduler.
+Composer was not installed in the local runtime and external DNS for getcomposer.org
+failed. The initial core commit ea2bed596704a2a2751c9c987748a08b183ef699 passed
+[CI run 47339979884](https://github.com/componenta/scheduler/actions/runs/47339979884):
+Linux PHP 8.4/8.5 and Windows PHP 8.4, standalone tests, Composer validation and
+installation, PHPUnit and PHPStan. These results belong to the initial commit,
+not subsequent changes. The standalone tests do not substitute for the release
+gates. The package remains a core preview, not a verified production distributed scheduler.

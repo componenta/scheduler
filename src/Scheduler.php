@@ -19,8 +19,32 @@ final readonly class Scheduler
     /** The first occurrence at or after startAt is eligible. */
     public function register(ScheduledTask $task, DateTimeImmutable $startAt): bool
     {
+        return $this->store->register(self::initialState($task, $startAt));
+    }
+
+    public function status(string $taskId): RegistrationStatus
+    {
+        return $this->store->status($taskId);
+    }
+
+    public function retire(string $taskId): RetirementResult
+    {
+        return $this->store->retire($taskId);
+    }
+
+    /** Replacement uses a new generation ID; its cursor is independent of the old one. */
+    public function replace(string $taskId, ScheduledTask $replacement, DateTimeImmutable $startAt): ReplacementResult
+    {
+        if ($taskId === $replacement->id) {
+            throw new InvalidArgumentException('Replacement requires a new generation ID.');
+        }
+        return $this->store->replace($taskId, self::initialState($replacement, $startAt));
+    }
+
+    private static function initialState(ScheduledTask $task, DateTimeImmutable $startAt): ScheduleState
+    {
         $first = Time::atOrAfter($task->schedule, Time::exact($startAt));
-        return $this->store->register(new ScheduleState($task, 0, $first === null ? null : Time::at($first)));
+        return new ScheduleState($task, 0, $first === null ? null : Time::at($first));
     }
 
     public function pause(string $taskId): bool

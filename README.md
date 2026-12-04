@@ -140,13 +140,41 @@ A capacity rejection is batch-atomic, so reduce `maxRunsPerTask` when a store's
 free capacity cannot fit a batch. Due order is oldest cursor then binary task ID;
 there is no global fairness or cross-schedule execution ordering guarantee.
 
+### Registration lifecycle
+
 Each registration has an application-chosen ID unique across all schedulers
 publishing to the same idempotency domain. A registration ID is a generation,
-not a reusable name. Duplicate registration returns false without changes; it
-is not an upsert. For changed schedules use a new generation and pause the old
-one. The reference adapter retains paused/exhausted states for its lifetime;
-removal, tombstone retention and already-staged cancellation are deliberately
-not part of this initial contract.
+not a reusable name. Duplicate registration (including retired IDs) returns
+false without changes; it is not an upsert.
+
+- `status($id)` distinguishes `Unknown`, `Registered` (active, paused or
+  exhausted) and `Retired`; `state($id)` on the store returns a snapshot only
+  for registered generations.
+- `retire($id)` permanently removes a registered generation from planning,
+  frees its registration slot and retains a tombstone. Repeating retirement
+  returns `AlreadyRetired`; an unknown ID returns `Missing` and is not reserved.
+- `replace($oldId, $replacement, $startAt)` atomically retires the old generation
+  and registers a new, unused generation at revision zero. The new start and
+  policy are independent; the replacement is not paused. Reusing the same ID
+  is invalid. The same successor ID on a retry returns `AlreadyReplaced` even
+  if the successor was subsequently retired. This confirms the historical
+  transition, not equality of task contents or current activity.
+- `Capacity` means the tombstone budget cannot accommodate the transition;
+  the source and target remain unchanged. `DuplicateId` on replacement means
+  the target is registered or retired. `Missing`/`Retired` refer to the source.
+
+The reference store retains tombstones for its lifetime (10,000 by default,
+configurable with `retiredCapacity`), separately from the registration capacity.
+Tombstones contain only the ID and optional successor ID, not task payloads or
+schedules. There is intentionally no unsafe tombstone eviction or ID reuse.
+Replacement works at full registration capacity because the registered count
+is unchanged. Failed cursor computation has no lifecycle effects from the core.
+
+Retirement and replacement invalidate stale plans but do not recall previously
+staged or published occurrences. Old and new generations have distinct run IDs,
+including at the same instant; choose the replacement start time accordingly.
+Cancellation of accepted work and mutual exclusion across generations must be
+implemented at the actual execution boundary. See [the lifecycle contract](docs/contracts.md#retirement-and-replacement).
 
 `Occurrence` snapshots handler alias, opaque payload, scheduled instant and a
 stable SHA-256 ID derived from the versioned task ID and scheduled UTC second.

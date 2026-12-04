@@ -18,16 +18,19 @@ final class MemoryStore implements ScheduleStoreInterface, OutboxStoreInterface
     public const MAX_LEASE_SECONDS = 604800;
     /** @var array<string, ScheduleState> */
     private array $states = [];
+    /** @var array<string, string|null> Generation tombstone with optional successor ID. */
+    private array $retired = [];
     /** @var array<string, PendingOccurrence> */
     private array $outbox = [];
     private int $leaseClock = 0;
     private int $claimSequence = 0;
     public int $pendingCount { get => count($this->outbox); }
     public int $scheduleCount { get => count($this->states); }
+    public int $retiredCount { get => count($this->retired); }
 
-    public function __construct(private readonly ClockInterface $clock, private readonly int $outboxCapacity = 10000, private readonly int $scheduleCapacity = 10000)
+    public function __construct(private readonly ClockInterface $clock, private readonly int $outboxCapacity = 10000, private readonly int $scheduleCapacity = 10000, private readonly int $retiredCapacity = 10000)
     {
-        if ($outboxCapacity < 1 || $scheduleCapacity < 1) {
+        if ($outboxCapacity < 1 || $scheduleCapacity < 1 || $retiredCapacity < 1) {
             throw new InvalidArgumentException('Store capacities must be positive.');
         }
     }
@@ -54,11 +57,9 @@ final class MemoryStore implements ScheduleStoreInterface, OutboxStoreInterface
 
     public function register(ScheduleState $initial): bool
     {
-        if ($initial->revision !== 0 || $initial->paused) {
-            throw new InvalidArgumentException('Initial state must be active at revision zero.');
-        }
+        self::validateInitial($initial);
         $key = self::key($initial->task->id);
-        if (isset($this->states[$key])) {
+        if (isset($this->states[$key]) || array_key_exists($key, $this->retired)) {
             return false;
         }
         if ($this->scheduleCount >= $this->scheduleCapacity) {
@@ -72,6 +73,72 @@ final class MemoryStore implements ScheduleStoreInterface, OutboxStoreInterface
     public function state(string $taskId): ?ScheduleState
     {
         return $this->states[self::key($taskId)] ?? null;
+    }
+
+    public function status(string $taskId): RegistrationStatus
+    {
+        $key = self::key($taskId);
+        if (isset($this->states[$key])) {
+            return RegistrationStatus::Registered;
+        }
+        return array_key_exists($key, $this->retired) ? RegistrationStatus::Retired : RegistrationStatus::Unknown;
+    }
+
+    public function retire(string $taskId): RetirementResult
+    {
+        $key = self::key($taskId);
+        if (array_key_exists($key, $this->retired)) {
+            return RetirementResult::AlreadyRetired;
+        }
+        $state = $this->states[$key] ?? null;
+        if ($state === null) {
+            return RetirementResult::Missing;
+        }
+        if ($this->retiredCount >= $this->retiredCapacity) {
+            return RetirementResult::Capacity;
+        }
+        // Retain the old snapshot until after the transition, even if its custom
+        // schedule releases application resources when the last reference dies.
+        $this->retired[$key] = null;
+        unset($this->states[$key]);
+        return RetirementResult::Retired;
+    }
+
+    public function replace(string $taskId, ScheduleState $initial): ReplacementResult
+    {
+        self::validateInitial($initial);
+        $newId = $initial->task->id;
+        if ($newId === $taskId) {
+            throw new InvalidArgumentException('Replacement requires a new generation ID.');
+        }
+        $key = self::key($taskId);
+        $newKey = self::key($newId);
+        if (array_key_exists($key, $this->retired)) {
+            return $this->retired[$key] === $newId ? ReplacementResult::AlreadyReplaced : ReplacementResult::Retired;
+        }
+        $state = $this->states[$key] ?? null;
+        if ($state === null) {
+            return ReplacementResult::Missing;
+        }
+        if (isset($this->states[$newKey]) || array_key_exists($newKey, $this->retired)) {
+            return ReplacementResult::DuplicateId;
+        }
+        if ($this->retiredCount >= $this->retiredCapacity) {
+            return ReplacementResult::Capacity;
+        }
+        $replacement = new ScheduleState($initial->task, 0, $initial->nextRun);
+        // No collaborator calls between writes. Net registered count is unchanged.
+        $this->retired[$key] = $newId;
+        unset($this->states[$key]);
+        $this->states[$newKey] = $replacement;
+        return ReplacementResult::Replaced;
+    }
+
+    private static function validateInitial(ScheduleState $initial): void
+    {
+        if ($initial->revision !== 0 || $initial->paused) {
+            throw new InvalidArgumentException('Initial state must be active at revision zero.');
+        }
     }
 
     public function setPaused(string $taskId, bool $paused): bool

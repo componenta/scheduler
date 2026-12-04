@@ -8,10 +8,25 @@ use DateTimeImmutable;
 
 interface ScheduleStoreInterface
 {
-    /** Register a new generation (revision 0); false on duplicate ID, without changes. */
+    /** Register an active revision-zero generation; false on any registered or retired ID. */
     public function register(ScheduleState $initial): bool;
 
+    /** Return the registered snapshot, or null for unknown or retired generations. */
     public function state(string $taskId): ?ScheduleState;
+
+    /** Distinguish an unknown generation from one retired permanently by this authority. */
+    public function status(string $taskId): RegistrationStatus;
+
+    /** Retire the current generation permanently. No effect on non-success. Previously staged work is unaffected. */
+    public function retire(string $taskId): RetirementResult;
+
+    /**
+     * Atomically retire the old generation and register a different, unused active generation
+     * at revision zero. AlreadyReplaced confirms the same successor ID, not content equality
+     * or its continued activity. All other non-success outcomes leave state unchanged.
+     * Existing outbox items are unaffected. Exceptions may mean unknown commit.
+     */
+    public function replace(string $taskId, ScheduleState $initial): ReplacementResult;
 
     /** Pause/resume atomically; false if missing. Existing outbox items are unaffected. */
     public function setPaused(string $taskId, bool $paused): bool;

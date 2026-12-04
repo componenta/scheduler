@@ -25,12 +25,56 @@ versions or explicitly replan new generations after a rule change.
   input. IDs and aliases are ASCII `[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}`.
 - `Scheduler::register` computes the first instant `>= startAt` (whole UTC second)
   from the schedule and stores revision zero. Null is a valid exhausted cursor.
-- Duplicate IDs are rejected without changing the existing registration. The
-  computation precedes the insertion, so an invalid schedule may throw before a
-  duplicate is observed. No attempt to merge or replace registrations.
+- Duplicate IDs (including retired IDs) are rejected without changing existing
+  state. The computation precedes the insertion, so an invalid schedule may
+  throw before a duplicate is observed. Registration is never an upsert.
 - `setPaused` (or Scheduler pause/resume) atomically sets the desired state. An
   existing identical setting is a no-op; an actual change increments revision.
   A committed occurrence is not recalled on pause.
+
+## Retirement and replacement
+
+A registration ID identifies one immutable generation. The store is the
+lifecycle authority; all transitions are atomic with respect to planning
+commits and pause/resume. `status` distinguishes `Unknown`, `Registered` and
+`Retired`. Registered includes paused and exhausted schedules. Retired has no
+schedule snapshot, and pause/resume returns false. Unknown retirement has no
+effect; it does not reserve the ID.
+
+| Operation | Outcome | Effect |
+| --- | --- | --- |
+| retire | Retired | Remove state, retain tombstone, invalidate pending plans. |
+| retire | AlreadyRetired / Missing / Capacity | No effect. |
+| replace | Replaced | In one transition remove source, retain its successor ID, register target at revision zero. |
+| replace | AlreadyReplaced | A prior replacement to this exact successor ID occurred; no effect now. |
+| replace | Missing / Retired / DuplicateId / Capacity | No effect. |
+
+Replacement validates an active revision-zero initial state with a different
+ID before inspecting current state. After validation, precedence is: source
+retired (same successor => AlreadyReplaced, otherwise Retired), source missing,
+target known (DuplicateId), tombstone budget full (Capacity), then Replaced.
+Retirement checks already retired, missing, then capacity. A replacement
+recomputes the first cursor from its supplied start and schedule before the
+store transition, even on a retry. The caller must reuse the same successor ID
+for the same intent and supply valid deterministic schedule input. The outcome
+does not compare definition contents or promise that the successor still exists
+as a registered generation. Invalid inputs throw before mutation. Remote
+exceptions can mean an unknown commit; reconcile with lifecycle status or retry
+the same replacement intent. Do not retry with a different successor ID.
+
+Any previously computed plan for the retired source conflicts with the store;
+a previously confirmed commit remains visible in the outbox. Retirement and
+replacement do not revoke claims, discard work or cancel remote execution. The
+new cursor is independent of the old one; equal instants produce distinct IDs
+across generations. The registered-state budget and the tombstone budget are
+independent. MemoryStore retains at most `retiredCapacity` tombstones (10,000
+by default) for its lifetime; each stores only the ID and optional successor ID.
+No eviction or ID reuse is allowed. A durable adapter must retain an equivalent
+identity record across restarts and must atomically change all affected state.
+
+Custom schedule objects can be retained by external clients. When retiring a
+state, MemoryStore keeps the old snapshot until the state transition is complete.
+Resource release by application code after a transition cannot roll it back.
 
 ## Planning and commit
 
@@ -85,9 +129,9 @@ attempted; the lease allows recovery with exactly the same ID. `LeaseLost` means
 downstream acceptance returned but the local acknowledgment was stale; another
 publisher may retry. Acknowledgement exceptions can have unknown outcomes.
 
-The reference store is process-local, count-bounded (defaults 10,000 schedules
-and 10,000 pending entries; not a byte budget), scans and sorts due state, and
-scans pending entries. A durable adapter should index active due cursors and
+The reference store is process-local, count-bounded (defaults 10,000 schedules,
+10,000 tombstones, and 10,000 pending entries; not a byte budget), scans and
+sorts due state, and scans pending entries. A durable adapter should index active due cursors and
 pending availability and use bounded SQL queries. Capacity tuning is caller-owned.
 A production adapter must specify cleanup, retention, authorization, error
 mapping, ownership tokens, transactional failure and actual database isolation.
@@ -105,7 +149,7 @@ In-memory tests cannot establish any database, broker or distributed guarantee.
 
 ## Initial scope exclusions
 
-Dynamic replacement/removal, retention/cancellation of already staged work,
+Tombstone compaction or reuse, cancellation of already staged work,
 worker-level distributed exclusion, persistent storage, execution deadline,
 retry/dead-letter configuration, queue/CQRS adapters, command supervision and
 signal handling are not included. They are separate interfaces/packages because

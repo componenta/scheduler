@@ -196,6 +196,9 @@ function cases(): array
                 public function __construct(private MemoryStore $store) {}
                 public function register(ScheduleState $initial): bool { return $this->store->register($initial); }
                 public function state(string $taskId): ?ScheduleState { return $this->store->state($taskId); }
+                public function status(string $taskId): \Componenta\Scheduler\RegistrationStatus { return $this->store->status($taskId); }
+                public function retire(string $taskId): \Componenta\Scheduler\RetirementResult { return $this->store->retire($taskId); }
+                public function replace(string $taskId, ScheduleState $initial): \Componenta\Scheduler\ReplacementResult { return $this->store->replace($taskId, $initial); }
                 public function setPaused(string $taskId, bool $paused): bool { return $this->store->setPaused($taskId, $paused); }
                 public function due(DateTimeImmutable $at, int $limit): array { return array_reverse($this->store->due($at, $limit)); }
                 public function commit(\Componenta\Scheduler\SchedulePlan $plan): CommitResult { return $this->store->commit($plan); }
