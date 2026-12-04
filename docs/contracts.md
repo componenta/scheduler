@@ -1,0 +1,113 @@
+# Observable contracts and boundaries
+
+## Owners
+
+| Concern | Authority | Required observable guarantee |
+| --- | --- | --- |
+| Calendar or elapsed schedule | ScheduleInterface | Nearest valid instant in the requested direction, deterministic on same input. |
+| Missed-run policy | Planner | A pure immutable proposal, no writes, no callbacks to dispatch. |
+| Cursor + occurrence outbox | ScheduleStoreInterface | Compare the expected generation/revision/cursor, stage all, and advance in one atomic state transition. |
+| Publication ownership | OutboxStoreInterface | Fenced token, strict expiry, recoverable redelivery, stale acknowledgement has no effect. |
+| Downstream acceptance | TaskDispatcherInterface | Return only after confirmed acceptance, preserve the occurrence ID; throw on failure or uncertainty. |
+| Business execution | Application/queue worker | Idempotency, actual overlap, start deadlines, retries, deadlines, authorization. |
+
+All dates stored by the core are exact instants, not local wall-time strings.
+Use a declared IANA zone for recurring local times. No implicit default timezone.
+Built-in schedules are immutable; custom schedules must also remain deterministic
+and immutable while registered. A mutable external schedule or a changing tzdb
+cannot provide that promise. Production deployments should pin/coordinate tzdata
+versions or explicitly replan new generations after a rule change.
+
+## Registration
+
+- The caller supplies a unique generation ID, a handler alias, an opaque byte
+  string, a schedule and a policy. No runtime execution of names from untrusted
+  input. IDs and aliases are ASCII `[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}`.
+- `Scheduler::register` computes the first instant `>= startAt` (whole UTC second)
+  from the schedule and stores revision zero. Null is a valid exhausted cursor.
+- Duplicate IDs are rejected without changing the existing registration. The
+  computation precedes the insertion, so an invalid schedule may throw before a
+  duplicate is observed. No attempt to merge or replace registrations.
+- `setPaused` (or Scheduler pause/resume) atomically sets the desired state. An
+  existing identical setting is a no-op; an actual change increments revision.
+  A committed occurrence is not recalled on pause.
+
+## Planning and commit
+
+`due(at, limit)` returns an advisory immutable list of distinct active snapshots
+with cursor `<= floor(at)`, ordered by cursor and binary task ID. A store may
+return fewer than `limit` but must not return non-due or duplicate records.
+Scheduler reads its clock once, validates the entire returned list and processes
+each snapshot at most once. Storage may change after the list is read.
+
+The plan contains the expected snapshot, the sampled observation instant,
+strictly increasing selected occurrence times and the next cursor (null means
+exhausted). Selected times lie in the closed interval `[oldCursor, observedAt]`,
+strictly before the new cursor. A zero-run plan advances beyond `observedAt` or
+exhausts. A successful commit increments the revision and stages all selected
+occurrences, deriving their ID and content from the persisted task. Each batch
+is all-or-nothing. The public storage port is a trusted internal application
+boundary: it need not recalculate arbitrary trigger code or authorize external
+requests, and is not an untrusted user API.
+
+| Commit result | Effect |
+| --- | --- |
+| Committed | New cursor and all outbox rows visible together. |
+| Conflict | Missing, paused, stale revision/cursor. No new occurrence or cursor update. |
+| Capacity | No new occurrence or cursor update. Drain outbox or reduce batch size. |
+| Exception | May be a failure or unknown commit on remote stores. Re-read state; never blindly advance again. |
+
+No callback may execute inside a store's atomic transition. A remote adapter
+must use a transaction with a conditional update and a uniqueness constraint on
+occurrence ID. Two adapters sharing a database must use the same schema and
+identity namespace. Do not mutate a schedule definition without a new generation.
+A caller must use a snapshot from the same store authority. MemoryStore rejects
+foreign or reconstructed snapshots using exact immutable snapshot identity; the
+initial state is copied at registration so even shared input cannot alias two
+authorities. Durable stores must define a suitable authority identity.
+
+A tick is not a global transaction. If an exception interrupts the second
+schedule, a prior schedule's committed outbox rows remain recoverable.
+
+## Outbox
+
+`claim(leaseSeconds)` atomically acquires one available item (duration 1..604800
+seconds). The returned `Delivery` contains the exact immutable occurrence,
+unique token, and expiry (microsecond precision). Time must be sourced at the
+state owner, not from a caller's supplied deadline. An adapter may rotate or
+otherwise order eligible items; global FIFO is not promised. A valid claim
+excludes another valid claim for that same item, not the underlying external
+business effect after expiry. `acknowledge` and `release` verify both token and
+strict deadline atomically. Release defers eligibility relative to store time;
+a delay of zero is immediately eligible. At equality the old token is stale.
+If a collaborator throws after an uncertain publish, no acknowledgement is
+attempted; the lease allows recovery with exactly the same ID. `LeaseLost` means
+downstream acceptance returned but the local acknowledgment was stale; another
+publisher may retry. Acknowledgement exceptions can have unknown outcomes.
+
+The reference store is process-local, count-bounded (defaults 10,000 schedules
+and 10,000 pending entries; not a byte budget), scans and sorts due state, and
+scans pending entries. A durable adapter should index active due cursors and
+pending availability and use bounded SQL queries. Capacity tuning is caller-owned.
+A production adapter must specify cleanup, retention, authorization, error
+mapping, ownership tokens, transactional failure and actual database isolation.
+
+## Required adapter acceptance cases
+
+Run the core cases, then real storage-specific integration tests: independent
+processes committing one snapshot, uniqueness conflicts, transaction rollback
+between cursor and insert, uncertain commit response, concurrent pause, exact
+lease expiry against authoritative database time, stale token, redelivery after
+crash, delayed release, full outbox and bounded indexed selection. Simulate
+process kill after downstream acceptance and before acknowledgement. Verify no
+loss, and verify that deduplication occurs at the actual business effect boundary.
+In-memory tests cannot establish any database, broker or distributed guarantee.
+
+## Initial scope exclusions
+
+Dynamic replacement/removal, retention/cancellation of already staged work,
+worker-level distributed exclusion, persistent storage, execution deadline,
+retry/dead-letter configuration, queue/CQRS adapters, command supervision and
+signal handling are not included. They are separate interfaces/packages because
+the owners of those guarantees differ. A lease is not a process timeout and
+cannot fence an external operation unless that service itself checks fencing.

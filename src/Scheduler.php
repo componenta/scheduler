@@ -1,0 +1,72 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Componenta\Scheduler;
+
+use Componenta\Scheduler\Exception\ScheduleContractException;
+use Componenta\Scheduler\Internal\Time;
+use DateTimeImmutable;
+use InvalidArgumentException;
+use Psr\Clock\ClockInterface;
+
+final readonly class Scheduler
+{
+    public const MAX_SCHEDULES_PER_TICK = 1000;
+
+    public function __construct(private ScheduleStoreInterface $store, private ClockInterface $clock, private Planner $planner = new Planner()) {}
+
+    /** The first occurrence at or after startAt is eligible. */
+    public function register(ScheduledTask $task, DateTimeImmutable $startAt): bool
+    {
+        $first = Time::atOrAfter($task->schedule, Time::exact($startAt));
+        return $this->store->register(new ScheduleState($task, 0, $first === null ? null : Time::at($first)));
+    }
+
+    public function pause(string $taskId): bool
+    {
+        return $this->store->setPaused($taskId, true);
+    }
+
+    public function resume(string $taskId): bool
+    {
+        return $this->store->setPaused($taskId, false);
+    }
+
+    /** Sample the clock once. Process each due snapshot at most once in this tick. */
+    public function tick(int $limit = 100, int $maxRunsPerTask = 100): TickReport
+    {
+        if ($limit < 1 || $limit > self::MAX_SCHEDULES_PER_TICK || $maxRunsPerTask < 1 || $maxRunsPerTask > Planner::MAX_RUNS) {
+            throw new InvalidArgumentException('Tick limits must be 1..1000.');
+        }
+        $now = Time::at(Time::second($this->clock->now()));
+        $states = $this->store->due($now, $limit);
+        if (count($states) > $limit || !array_is_list($states)) {
+            throw new ScheduleContractException('Invalid due batch.');
+        }
+        // Validate the batch before advancing any state.
+        $seen = [];
+        $previous = null;
+        foreach ($states as $state) {
+            if (!$state instanceof ScheduleState || $state->paused || $state->nextRun === null || $state->nextRun > $now || isset($seen[$state->task->id])) {
+                throw new ScheduleContractException('Invalid or duplicate due snapshot.');
+            }
+            if ($previous !== null && ($state->nextRun < $previous->nextRun ||
+                ($state->nextRun == $previous->nextRun && strcmp($state->task->id, $previous->task->id) <= 0))) {
+                throw new ScheduleContractException('Due snapshots are not ordered by cursor and task ID.');
+            }
+            $seen[$state->task->id] = true;
+            $previous = $state;
+        }
+        $advanced = $staged = $conflicts = $blocked = 0;
+        foreach ($states as $state) {
+            $plan = $this->planner->plan($state, $now, $maxRunsPerTask);
+            switch ($this->store->commit($plan)) {
+                case CommitResult::Committed: ++$advanced; $staged += count($plan->runTimes); break;
+                case CommitResult::Conflict: ++$conflicts; break;
+                case CommitResult::Capacity: ++$blocked; break;
+            }
+        }
+        return new TickReport($now, count($states), $advanced, $staged, $conflicts, $blocked);
+    }
+}

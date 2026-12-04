@@ -1,0 +1,7 @@
+parameters:
+    level: max
+    paths:
+        - src
+    # Public contracts receive calls from code outside the analyzed package.
+    treatPhpDocTypesAsCertain: false
+    tmpDir: .phpstan.cache

@@ -1,0 +1,200 @@
+# Componenta Scheduler
+
+Independent PHP scheduling core with explicit time semantics, bounded catch-up,
+atomic occurrence staging and recoverable publication. The runtime depends only
+on PSR-20, not on a framework, queue, database or process supervisor.
+
+**Development preview:** the included `MemoryStore` is process-local. Durable
+scheduling and cross-process coordination require a transactional store adapter.
+Do not use a new in-memory store on each invocation of system cron if schedule
+progress must survive restarts.
+
+## Requirements
+
+PHP 8.4+ (64-bit), `psr/clock:^1.0`. No PHP extension beyond those supplied by
+standard PHP builds. PHP's timezone database determines calendar behavior.
+
+## Example
+
+```php
+use Componenta\Scheduler\CallbackDispatcher;
+use Componenta\Scheduler\CronSchedule;
+use Componenta\Scheduler\MemoryStore;
+use Componenta\Scheduler\MissedRunPolicy;
+use Componenta\Scheduler\Occurrence;
+use Componenta\Scheduler\OutboxPublisher;
+use Componenta\Scheduler\PublishResult;
+use Componenta\Scheduler\ScheduledTask;
+use Componenta\Scheduler\Scheduler;
+use Psr\Clock\ClockInterface;
+
+$clock = new class implements ClockInterface {
+    public function now(): DateTimeImmutable
+    {
+        return new DateTimeImmutable('now', new DateTimeZone('UTC'));
+    }
+};
+
+$store = new MemoryStore($clock);
+$scheduler = new Scheduler($store, $clock);
+
+$registeredAt = $clock->now();
+$startAt = $registeredAt->setTimestamp($registeredAt->getTimestamp());
+$scheduler->register(new ScheduledTask(
+    id: 'daily-report:v1',
+    handler: 'report.generate',
+    payload: '{"format":"csv"}',
+    schedule: CronSchedule::daily(2, 30, new DateTimeZone('Europe/Stockholm')),
+    missedRunPolicy: MissedRunPolicy::Latest,
+), $startAt);
+
+// A daemon or an external trigger calls tick repeatedly with the SAME store.
+$report = $scheduler->tick(limit: 100, maxRunsPerTask: 20);
+
+$dispatcher = new CallbackDispatcher(static function (Occurrence $run): void {
+    // Resolve the application-owned handler alias and pass $run->id as the
+    // idempotency key. Return only after confirmed downstream acceptance.
+    echo $run->handler, ' ', $run->scheduledAt->format(DATE_ATOM), PHP_EOL;
+});
+$publisher = new OutboxPublisher($store, $dispatcher, leaseSeconds: 60);
+for ($i = 0; $i < 100; ++$i) {
+    $result = $publisher->publishOne();
+    if ($result === PublishResult::Idle) {
+        break;
+    }
+    if ($result === PublishResult::LeaseLost) {
+        // Acceptance succeeded but acknowledgement did not. Monitor/reconcile.
+        break;
+    }
+}
+```
+
+The demonstration callback prints a value; it is not a durable queue or an
+idempotent business handler. The store is intentionally kept alive across ticks.
+
+## Schedules
+
+| Type | Meaning |
+| --- | --- |
+| `OnceSchedule($at)` | One absolute instant. |
+| `IntervalSchedule($anchor, $seconds)` | Fixed elapsed seconds from an anchor; no drift or calendar interpretation. |
+| `CronSchedule($expression, $timezone)` | Five-field calendar cron with explicit timezone. |
+| `CronSchedule::daily/weekly/monthly(...)` | Convenience constructors over the same calendar rules. |
+| `CompositeSchedule($first, ...$others)` | Union of up to 64 direct members; equal instants produce a single run. |
+
+`ScheduleInterface::nextRunAfter()` is exclusive; `previousRunAtOrBefore()`
+is inclusive. The latter is necessary for efficiently coalescing a long backlog.
+Both are deterministic, side-effect-free and return the nearest occurrence or
+`null` on exhaustion of the supported domain. Collaborator failures and explicit
+search limits throw. Built-ins return native immutable UTC datetimes with
+whole-second precision. Queries may include fractional seconds. Registration and
+occurrence instants must be whole seconds. The supported UTC epoch is
+1970-01-01 through 9999-12-31 inclusive. `tick()` samples a PSR-20 clock once.
+
+Cron supports numbers, named months/weekdays, comma-separated lists, ascending
+ranges, `*`, `*/step`, range steps and the documented standard calendar macros
+(`@hourly`, `@daily`, `@midnight`, `@weekly`, `@monthly`, `@yearly`, `@annually`).
+Sunday is 0 or 7. Both day predicates must match if either day field contains
+`*`; if neither contains `*`, the two day predicates are ORed. Other fields
+always intersect. Missing local times are skipped; repeated local times yield
+both distinct UTC instants. Monthly day 31 skips shorter months. No shell
+commands, seconds field, wrapping ranges, `L`, `W`, `#`, `?`, `@reboot`, or
+randomized fields. A step is 1..99 and applies only to `*` or an ascending
+range. Expressions are capped at 1024 bytes. Queries search at most one Gregorian
+400-year cycle; if the search cannot prove exhaustion and finds no occurrence,
+`SearchLimitException` is thrown instead of falsely returning `null`.
+
+## Missed runs
+
+For the stored cursor `c` and the sampled observation time `now`, a run is due
+when its scheduled instant is `<= now`.
+
+| Policy | Behavior |
+| --- | --- |
+| `CatchUp` | Stage each due occurrence chronologically, at most `maxRunsPerTask` per tick. |
+| `Latest` (default) | Stage only the latest due occurrence; discard earlier unstaged ones. |
+| `Skip` | Require `graceSeconds >= 0`; discard runs strictly earlier than `now - graceSeconds`, stage remaining due runs chronologically within the limit. |
+
+`Skip` evaluates the grace window at each tick, not at actual execution time.
+A worker's start deadline, business retry policy and application idempotency
+belong to the worker/queue boundary. The grace value is not accepted for the
+other two policies. A skipped one-shot becomes exhausted. A pause preserves the
+cursor and existing outbox items; resume applies the selected missed-run policy.
+Pause does not cancel already accepted work.
+
+## State and delivery
+
+`ScheduleStoreInterface` owns registration, pause/resume, ordered due snapshots
+and an atomic `commit(SchedulePlan)` operation. `OutboxStoreInterface` owns claim,
+acknowledge and delayed release. `MemoryStore` implements both against one state
+authority. A persistent implementation must commit schedule progress and outbox
+rows in the same transaction. The caller must not substitute a separate cache
+write followed by a broker publish.
+
+`Scheduler::tick()` examines at most `limit` due schedules (1..1000), each at
+most once per call, and stages up to `maxRunsPerTask` (1..1000) per schedule.
+`TickReport` describes only successfully confirmed state changes. A competing
+commit or full outbox has no effect on that schedule and is counted separately.
+A thrown error aborts the remaining tick; earlier confirmed commits remain.
+A capacity rejection is batch-atomic, so reduce `maxRunsPerTask` when a store's
+free capacity cannot fit a batch. Due order is oldest cursor then binary task ID;
+there is no global fairness or cross-schedule execution ordering guarantee.
+
+Each registration has an application-chosen ID unique across all schedulers
+publishing to the same idempotency domain. A registration ID is a generation,
+not a reusable name. Duplicate registration returns false without changes; it
+is not an upsert. For changed schedules use a new generation and pause the old
+one. The reference adapter retains paused/exhausted states for its lifetime;
+removal, tombstone retention and already-staged cancellation are deliberately
+not part of this initial contract.
+
+`Occurrence` snapshots handler alias, opaque payload, scheduled instant and a
+stable SHA-256 ID derived from the versioned task ID and scheduled UTC second.
+It contains no arbitrary PHP executable or class name resolution. Use a trusted
+handler registry in an adapter. Payload is limited to 1 MiB per registration.
+
+A claim uses an opaque token and a store-authoritative microsecond deadline.
+Acknowledgement and release require that the token still owns an unexpired
+claim. At the exact expiry instant it is stale. An expired or explicitly released
+item can be claimed again under a fresh token with the same occurrence ID.
+`OutboxPublisher::publishOne()` returns `Idle`, `Published` or `LeaseLost`.
+Exceptions from the dispatcher are propagated unchanged and the claim expires
+for redelivery. A store exception can mean an unknown settlement. `Published`
+means acceptance AND acknowledgement, not completion of a business operation.
+
+**Delivery is at-least-once under durable storage and continued polling, not
+exactly-once execution.** A crash or expired lease after successful acceptance
+can cause repeat publication. Consumers must deduplicate by occurrence ID (for
+example with Componenta Idempotency), and define their own retry/dead-letter
+policy. The memory reference does not survive process loss. It clamps observed
+lease time against clock rollback; if wall time goes backwards, expiration can
+be delayed until it catches up. The store rotates acquired items so a failing
+item cannot monopolize a finite eligible set.
+
+`NonOverlappingDispatcher` is an optional **local synchronous** decorator. It
+rejects concurrent or reentrant calls for the same task through that instance,
+releases its guard on exceptions and does not guarantee exclusion across hosts,
+queue workers or different generations. The actual execution adapter must own
+cross-process overlap, fencing, lease renewal and start deadlines; publishing
+under a lease cannot guarantee that a remote worker has finished. The core
+never attempts to interrupt arbitrary PHP code.
+
+## Verification
+
+```sh
+php tests/run.php          # standalone, including independent reference models
+composer install
+composer test             # PHPUnit runs the same cases using real PSR-20
+composer analyse          # PHPStan max
+composer check
+```
+
+The standalone fixture declares the PSR-20 signature for a dependency-free
+local run; it is not used as evidence of Composer dependency resolution.
+The exact executed checks and remaining release gates are in
+[docs/verification.md](docs/verification.md). See the [contract specification](docs/contracts.md)
+and [research](docs/research.md) for design rationale.
+
+## License
+
+[MIT](LICENSE).

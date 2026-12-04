@@ -1,0 +1,219 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Componenta\Scheduler;
+
+use Componenta\Scheduler\Exception\CapacityException;
+use Componenta\Scheduler\Exception\ScheduleContractException;
+use Componenta\Scheduler\Internal\PendingOccurrence;
+use Componenta\Scheduler\Internal\Time;
+use DateTimeImmutable;
+use InvalidArgumentException;
+use Psr\Clock\ClockInterface;
+
+/** Process-local reference adapter. No durability or cross-process synchronization. */
+final class MemoryStore implements ScheduleStoreInterface, OutboxStoreInterface
+{
+    public const MAX_LEASE_SECONDS = 604800;
+    /** @var array<string, ScheduleState> */
+    private array $states = [];
+    /** @var array<string, PendingOccurrence> */
+    private array $outbox = [];
+    private int $leaseClock = 0;
+    private int $claimSequence = 0;
+    public int $pendingCount { get => count($this->outbox); }
+    public int $scheduleCount { get => count($this->states); }
+
+    public function __construct(private readonly ClockInterface $clock, private readonly int $outboxCapacity = 10000, private readonly int $scheduleCapacity = 10000)
+    {
+        if ($outboxCapacity < 1 || $scheduleCapacity < 1) {
+            throw new InvalidArgumentException('Store capacities must be positive.');
+        }
+    }
+
+    private function __clone() {}
+
+    /** @return never */
+    public function __serialize(): array
+    {
+        throw new \LogicException('MemoryStore is a live process-local authority, not a serializable snapshot.');
+    }
+
+    /** @param array<array-key, mixed> $data */
+    public function __unserialize(array $data): void
+    {
+        throw new \LogicException('MemoryStore cannot be restored by unserialization.');
+    }
+
+    // Prevent integer-string key normalization and preserve binary ordering semantics.
+    private static function key(string $id): string
+    {
+        return 'task:' . $id;
+    }
+
+    public function register(ScheduleState $initial): bool
+    {
+        if ($initial->revision !== 0 || $initial->paused) {
+            throw new InvalidArgumentException('Initial state must be active at revision zero.');
+        }
+        $key = self::key($initial->task->id);
+        if (isset($this->states[$key])) {
+            return false;
+        }
+        if ($this->scheduleCount >= $this->scheduleCapacity) {
+            throw new CapacityException('Schedule capacity exhausted.');
+        }
+        // Each store owns its own immutable snapshots, even if a caller reuses the initial value.
+        $this->states[$key] = new ScheduleState($initial->task, 0, $initial->nextRun);
+        return true;
+    }
+
+    public function state(string $taskId): ?ScheduleState
+    {
+        return $this->states[self::key($taskId)] ?? null;
+    }
+
+    public function setPaused(string $taskId, bool $paused): bool
+    {
+        $key = self::key($taskId);
+        $state = $this->states[$key] ?? null;
+        if ($state === null) {
+            return false;
+        }
+        if ($state->paused !== $paused) {
+            $this->states[$key] = new ScheduleState($state->task, self::nextRevision($state), $state->nextRun, $paused);
+        }
+        return true;
+    }
+
+    public function due(DateTimeImmutable $at, int $limit): array
+    {
+        if ($limit < 1 || $limit > Scheduler::MAX_SCHEDULES_PER_TICK) {
+            throw new InvalidArgumentException('Invalid due limit.');
+        }
+        $now = Time::at(Time::second($at));
+        $due = [];
+        foreach ($this->states as $state) {
+            if (!$state->paused && $state->nextRun !== null && $state->nextRun <= $now) { $due[] = $state; }
+        }
+        usort($due, static fn (ScheduleState $a, ScheduleState $b): int => ($a->nextRun <=> $b->nextRun) ?: strcmp($a->task->id, $b->task->id));
+        return array_slice($due, 0, $limit);
+    }
+
+    public function commit(SchedulePlan $plan): CommitResult
+    {
+        $expected = $plan->expected;
+        $key = self::key($expected->task->id);
+        $state = $this->states[$key] ?? null;
+        if ($state === null || $state !== $expected || $state->paused || $state->nextRun === null) {
+            return CommitResult::Conflict;
+        }
+        if (count($plan->runTimes) > $this->outboxCapacity - $this->pendingCount) {
+            return CommitResult::Capacity;
+        }
+        // Prepare everything fallible before mutation. No user callbacks in the transition.
+        $next = new ScheduleState($state->task, self::nextRevision($state), $plan->nextRun, false);
+        $staged = [];
+        foreach ($plan->runTimes as $time) {
+            $occurrence = new Occurrence($state->task, $time);
+            if (isset($this->outbox[$occurrence->id]) || isset($staged[$occurrence->id])) {
+                throw new ScheduleContractException('Unexpected duplicate occurrence identity.');
+            }
+            $staged[$occurrence->id] = new PendingOccurrence($occurrence, Time::MIN);
+        }
+        foreach ($staged as $id => $entry) {
+            $this->outbox[$id] = $entry;
+        }
+        $this->states[$key] = $next;
+        return CommitResult::Committed;
+    }
+
+    public function claim(int $leaseSeconds): ?Delivery
+    {
+        self::validateDelay($leaseSeconds, 1);
+        $now = $this->observeLeaseClock();
+        foreach ($this->outbox as $id => $entry) {
+            if ($entry->availableAt > $now || ($entry->leaseUntil !== null && $entry->leaseUntil > $now)) {
+                continue;
+            }
+            $until = self::deadline($now, $leaseSeconds);
+            if ($this->claimSequence === PHP_INT_MAX) {
+                throw new CapacityException('Claim sequence exhausted.');
+            }
+            $sequence = $this->claimSequence + 1;
+            $token = bin2hex(random_bytes(16)) . ':' . $sequence;
+            $delivery = new Delivery($entry->occurrence, $token, Time::atMicroseconds($until));
+            $claimed = new PendingOccurrence($entry->occurrence, $entry->availableAt, $token, $until);
+            // Rotate the acquired item behind other pending entries. A poison
+            // occurrence cannot indefinitely monopolize a finite eligible set.
+            unset($this->outbox[$id]);
+            $this->outbox[$id] = $claimed;
+            $this->claimSequence = $sequence;
+            return $delivery;
+        }
+        return null;
+    }
+
+    public function acknowledge(Delivery $delivery): bool
+    {
+        $now = $this->observeLeaseClock();
+        $id = $delivery->occurrence->id;
+        $entry = $this->outbox[$id] ?? null;
+        if (!self::owns($entry, $delivery, $now)) {
+            return false;
+        }
+        unset($this->outbox[$id]);
+        return true;
+    }
+
+    public function release(Delivery $delivery, int $delaySeconds = 0): bool
+    {
+        self::validateDelay($delaySeconds, 0);
+        $now = $this->observeLeaseClock();
+        $id = $delivery->occurrence->id;
+        $entry = $this->outbox[$id] ?? null;
+        if ($entry === null || !self::owns($entry, $delivery, $now)) {
+            return false;
+        }
+        $this->outbox[$id] = new PendingOccurrence($entry->occurrence, self::deadline($now, $delaySeconds));
+        return true;
+    }
+
+    private static function owns(?PendingOccurrence $entry, Delivery $delivery, int $now): bool
+    {
+        return $entry !== null && $entry->token !== null && $entry->token === $delivery->token && $entry->leaseUntil !== null && $entry->leaseUntil > $now;
+    }
+
+    private function observeLeaseClock(): int
+    {
+        // Never allow an observed expiry to be undone by wall-clock rollback.
+        // Call the injected clock before looking at mutable entries (including reentry).
+        $sample = Time::microseconds($this->clock->now());
+        return $this->leaseClock = max($this->leaseClock, $sample);
+    }
+
+    private static function validateDelay(int $seconds, int $minimum): void
+    {
+        if ($seconds < $minimum || $seconds > self::MAX_LEASE_SECONDS) {
+            throw new InvalidArgumentException('Delay or lease outside the supported range.');
+        }
+    }
+
+    private static function deadline(int $now, int $seconds): int
+    {
+        $duration = $seconds * Time::MICROS_PER_SECOND;
+        if ($duration > Time::MAX_MICROS - $now) {
+            throw new InvalidArgumentException('Deadline exceeds supported epoch.');
+        }
+        return $now + $duration;
+    }
+
+    private static function nextRevision(ScheduleState $state): int
+    {
+        if ($state->revision === PHP_INT_MAX) {
+            throw new CapacityException('Revision exhausted.');
+        }
+        return $state->revision + 1;
+    }
+}
