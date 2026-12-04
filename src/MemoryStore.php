@@ -291,6 +291,10 @@ final class MemoryStore implements ScheduleStoreInterface, OutboxStoreInterface,
         $this->pendingIndex->remove($id);
     }
 
+    /** Process-local observation; unlike a remote store this reads only object state.
+     *
+     * @phpstan-pure
+     */
     public function failure(string $occurrenceId): ?FailedOccurrence
     {
         return $this->failed[$occurrenceId] ?? null;
