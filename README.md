@@ -367,6 +367,13 @@ php -d opcache.enable_cli=0 benchmarks/MemoryStore.php expire-drain 10000
 See [the measurements](docs/performance.md) for before/after profiles and their
 limitations. No timing threshold is used as a correctness test.
 
+## Adapter conformance
+
+The optional `Componenta\Scheduler\Testing` namespace exposes portable,
+runner-independent store acceptance cases for core, bounded delivery and
+capacity profiles. See [adapter testing](docs/adapter-testing.md) for fixture
+requirements and additional real-storage verification.
+
 ## Verification
 
 ```sh

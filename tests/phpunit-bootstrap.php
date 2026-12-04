@@ -15,3 +15,4 @@ require __DIR__ . '/failures.php';
 require __DIR__ . '/publication.php';
 require __DIR__ . '/indexes.php';
 require __DIR__ . '/outbox-index.php';
+require __DIR__ . '/conformance.php';

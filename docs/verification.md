@@ -153,3 +153,17 @@ gates. The package remains a core preview, not a verified production distributed
   reported three PHPStan list-assignment diagnostics. The dense internal array
   annotation was corrected in a separate commit without suppressions or changes
   to behavior. The final index CI result is a separate release gate.
+
+## Portable adapter conformance
+
+- Added ten runner-independent cases for the core, bounded-delivery and capacity
+  profiles. They use public storage ports and an isolated fixture with a
+  controllable authoritative clock. A separate negative control proves that
+  the lease-fencing case rejects an adapter acknowledging an expired token.
+- The initial test run failed because the new API did not exist. After adding
+  the suite, all 103 standalone scenarios passed on PHP 8.4.24 with zero
+  failures and runtime diagnostics; all 68 PHP files (including the benchmark)
+  passed lint. No Composer installation or PHPStan run was available locally.
+- The preceding indexed-outbox commit passed its three-platform CI matrix.
+  The current commit has its own CI gate. These portable scenarios do not
+  replace real-database transaction and crash-recovery tests.

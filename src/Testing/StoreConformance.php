@@ -1,0 +1,305 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Componenta\Scheduler\Testing;
+
+use Closure;
+use Componenta\Scheduler\CommitResult;
+use Componenta\Scheduler\Delivery;
+use Componenta\Scheduler\IntervalSchedule;
+use Componenta\Scheduler\MissedRunPolicy;
+use Componenta\Scheduler\Occurrence;
+use Componenta\Scheduler\OnceSchedule;
+use Componenta\Scheduler\Planner;
+use Componenta\Scheduler\RegistrationStatus;
+use Componenta\Scheduler\ReplacementResult;
+use Componenta\Scheduler\RetirementResult;
+use Componenta\Scheduler\ScheduledTask;
+use Componenta\Scheduler\ScheduleState;
+use DateTimeImmutable;
+use DateTimeZone;
+use RuntimeException;
+
+/** Portable, runner-independent acceptance cases for store adapters. */
+final class StoreConformance
+{
+    private const BASE = 1767225600;
+
+    /**
+     * Fresh isolated authority per case, no concurrent writers, room for at least
+     * four registrations, three occurrences and two tombstones, >= 3 attempts.
+     * In this quiescent test profile, due pages and eligible claims make progress.
+     * @param callable(): StoreFixture $fresh
+     * @return array<string, Closure(): void>
+     */
+    public static function coreCases(callable $fresh): array
+    {
+        return self::bind($fresh, [
+            'store: due ordering and pause' => static function (StoreFixture $f): void {
+                $s = $f->schedules;
+                foreach (['2', '01', '10'] as $id) {
+                    self::check($s->register(self::initial($id)), 'Registration failed.');
+                }
+                self::check($s->register(self::initial('future', 5)), 'Future registration failed.');
+                self::check(!$s->register(self::initial('2', 9)), 'Duplicate registration changed identity.');
+                self::check($s->state('2')?->nextRun?->getTimestamp() === self::BASE, 'Duplicate changed cursor.');
+                self::check($s->due(self::at(-1), 3) === [], 'Future work is not due.');
+                $ids = array_map(static fn (ScheduleState $state): string => $state->task->id, $s->due(self::at(), 2));
+                self::check($ids === ['01', '10'], 'Wrong bounded binary order.');
+                self::check($s->setPaused('01', true), 'Pause failed.');
+                $revision = $s->state('01')?->revision;
+                self::check($revision === 1 && $s->setPaused('01', true), 'Pause must advance revision once.');
+                self::check($s->state('01')?->revision === $revision, 'Repeated pause changed revision.');
+                $ids = array_map(static fn (ScheduleState $state): string => $state->task->id, $s->due(self::at(), 3));
+                self::check($ids === ['10', '2'], 'Paused work appeared in due page.');
+                self::check($s->setPaused('01', false), 'Resume failed.');
+                self::check($s->state('01')?->revision === 2, 'Resume did not advance revision.');
+            },
+            'store: atomic batch and stale commit' => static function (StoreFixture $f): void {
+                $task = new ScheduledTask('batch', 'report.run', "\0\xffpayload", new IntervalSchedule(self::at(), 1), MissedRunPolicy::CatchUp);
+                self::check($f->schedules->register(new ScheduleState($task, 0, self::at())), 'Registration failed.');
+                $planner = new Planner();
+                $a = $planner->plan(self::state($f, 'batch'), self::at(2), 3);
+                $b = $planner->plan(self::state($f, 'batch'), self::at(2), 3);
+                self::check($f->schedules->commit($a) === CommitResult::Committed, 'Batch commit failed.');
+                self::check($f->schedules->commit($b) === CommitResult::Conflict, 'Stale commit was accepted.');
+                $state = self::state($f, 'batch');
+                self::check($state->revision === 1 && $state->nextRun?->getTimestamp() === self::BASE + 3, 'Wrong advanced cursor or revision.');
+                $f->setTime(self::at(2));
+                $seen = [];
+                for ($i = 0; $i < 3; ++$i) {
+                    $delivery = self::claim($f);
+                    $run = $delivery->occurrence;
+                    $expected = new Occurrence($task, $run->scheduledAt);
+                    self::check($run->id === $expected->id && $run->taskId === $task->id && $run->handler === $task->handler && $run->payload === $task->payload, 'Occurrence identity/content changed.');
+                    self::check(!isset($seen[$run->id]), 'Duplicate staged occurrence.');
+                    $seen[$run->id] = $run->scheduledAt->getTimestamp();
+                    self::check($f->outbox->acknowledge($delivery), 'Acknowledgement failed.');
+                }
+                sort($seen, SORT_NUMERIC);
+                self::check($seen === [self::BASE, self::BASE + 1, self::BASE + 2], 'Batch lost or invented an occurrence.');
+                self::check($f->outbox->claim(10) === null, 'Unexpected extra staged occurrence.');
+            },
+            'store: lifecycle invalidates plans but retains staged work' => static function (StoreFixture $f): void {
+                $s = $f->schedules;
+                self::stage($f, 'old');
+                self::check($s->state('old')?->nextRun === null, 'One-shot is not exhausted.');
+                self::check($s->status('missing') === RegistrationStatus::Unknown, 'Unknown status is wrong.');
+                self::check($s->replace('old', self::initial('new')) === ReplacementResult::Replaced, 'Replacement failed.');
+                self::check($s->status('old') === RegistrationStatus::Retired && $s->state('old') === null, 'Old generation still registered.');
+                self::check(!$s->register(self::initial('old')), 'Retired ID was reused.');
+                $plan = (new Planner())->plan(self::state($f, 'new'), self::at(), 1);
+                self::check($s->retire('new') === RetirementResult::Retired, 'Retirement failed.');
+                self::check($s->commit($plan) === CommitResult::Conflict, 'Retired plan was accepted.');
+                self::check($s->retire('new') === RetirementResult::AlreadyRetired, 'Repeated retirement is not idempotent.');
+                self::check($s->replace('old', self::initial('new')) === ReplacementResult::AlreadyReplaced, 'Replacement history was lost.');
+                $delivery = self::claim($f);
+                self::check($delivery->occurrence->taskId === 'old', 'Previously staged work was lost.');
+                self::check($f->outbox->acknowledge($delivery) && $f->outbox->claim(10) === null, 'Retired work was restaged.');
+            },
+            'store: lease expiry and fencing' => static function (StoreFixture $f): void {
+                self::stage($f, 'lease');
+                $f->setTime(self::at(0, 900000));
+                $a = self::claim($f, 5);
+                self::check($a->attempt === 1 && $a->leaseUntil == self::at(5, 900000), 'Incorrect initial lease or attempt.');
+                $f->setTime(self::at(5, 899999));
+                self::check($f->outbox->claim(5) === null, 'Lease was shortened.');
+                $f->setTime(self::at(5, 900000));
+                self::check(!$f->outbox->acknowledge($a), 'Expired acknowledgement must fail.');
+                $b = self::claim($f, 5);
+                self::check($b->attempt === 2 && $b->token !== $a->token && $b->occurrence->id === $a->occurrence->id, 'Redelivery identity/attempt is wrong.');
+                self::check($f->outbox->renew($a, 5) === null && !$f->outbox->release($a) && !$f->outbox->acknowledge($a), 'Stale token retained authority.');
+                self::check($f->outbox->acknowledge($b) && $f->outbox->claim(5) === null, 'Current acknowledgement did not settle.');
+            },
+            'store: renewal and delayed release' => static function (StoreFixture $f): void {
+                self::stage($f, 'renew');
+                $a = self::claim($f, 10);
+                $f->setTime(self::at(2));
+                $short = $f->outbox->renew($a, 1);
+                self::check($short !== null && $short->leaseUntil == $a->leaseUntil, 'Renewal shortened lease.');
+                $long = $f->outbox->renew($a, 15);
+                self::check($long !== null && $long->token === $a->token && $long->attempt === $a->attempt && $long->leaseUntil == self::at(17), 'Renewal changed acquisition identity or deadline.');
+                $f->setTime(self::at(10, 500000));
+                self::check($f->outbox->release($a, 2), 'Earlier snapshot of renewed acquisition lost authority.');
+                self::check(!$f->outbox->acknowledge($a), 'Released token remained live.');
+                $f->setTime(self::at(12, 499999));
+                self::check($f->outbox->claim(10) === null, 'Delayed release became ready too early.');
+                $f->setTime(self::at(12, 500000));
+                $b = self::claim($f);
+                self::check($b->attempt === 2 && $b->occurrence->id === $a->occurrence->id && $b->token !== $a->token, 'Released occurrence was not recovered.');
+                self::check($f->outbox->acknowledge($b), 'Recovery acknowledgement failed.');
+            },
+            'store: invalid lease arguments do not settle an occurrence' => static function (StoreFixture $f): void {
+                self::stage($f, 'invalid');
+                self::reject(static fn () => $f->outbox->claim(0));
+                self::reject(static fn () => $f->outbox->claim(604801));
+                $delivery = self::claim($f);
+                self::check($delivery->attempt === 1, 'Invalid claim consumed an attempt.');
+                self::reject(static fn () => $f->outbox->renew($delivery, 0));
+                self::reject(static fn () => $f->outbox->release($delivery, -1));
+                self::reject(static fn () => $f->outbox->release($delivery, 604801));
+                self::check($f->outbox->claim(10) === null && $f->outbox->acknowledge($delivery), 'Rejected settlement altered live ownership.');
+            },
+        ]);
+    }
+
+    /**
+     * Fresh authority with exactly two attempts per delivery cycle, room for
+     * at least two occurrences and the administrative capability.
+     * @param callable(): StoreFixture $fresh
+     * @return array<string, Closure(): void>
+     */
+    public static function boundedCases(callable $fresh): array
+    {
+        return self::bind($fresh, [
+            'store: exhausted attempts and fenced recovery' => static function (StoreFixture $f): void {
+                $admin = $f->failures ?? throw new RuntimeException('Missing failure capability.');
+                self::stage($f, 'bounded');
+                $a = self::claim($f, 5);
+                $f->setTime(self::at(5));
+                $b = self::claim($f, 5);
+                self::check($b->attempt === 2 && $admin->failure($a->occurrence->id) === null, 'Final acquisition was not allowed.');
+                self::check($f->outbox->release($b), 'Final release failed.');
+                self::check($f->outbox->claim(5) === null, 'Exceeded attempt budget.');
+                $old = $admin->failure($a->occurrence->id) ?? throw new RuntimeException('Exhausted occurrence was lost.');
+                self::check($old->attempts === 2 && $old->occurrence->id === $a->occurrence->id && $old->failedAt == self::at(5), 'Failure snapshot changed identity, time or attempts.');
+                self::check($admin->redrive($old) && !$admin->redrive($old), 'Redrive did not fence the failure generation.');
+                $c = self::claim($f, 5);
+                self::check($c->attempt === 1 && $c->occurrence->id === $old->occurrence->id && $c->token !== $b->token, 'Redrive did not reset the acquisition cycle.');
+                self::check($f->outbox->release($c), 'Release failed.');
+                $d = self::claim($f, 5);
+                self::check($f->outbox->release($d) && $f->outbox->claim(5) === null, 'Second failure was not quarantined.');
+                $new = $admin->failure($a->occurrence->id) ?? throw new RuntimeException('Missing second failure.');
+                self::check($new->failureId !== $old->failureId && !$admin->discard($old) && !$admin->redrive($old), 'Old failure can settle a new generation.');
+                self::check($admin->discard($new) && $admin->failure($a->occurrence->id) === null, 'Discard failed.');
+            },
+            'store: failure pages are bounded and strictly ordered' => static function (StoreFixture $f): void {
+                $admin = $f->failures ?? throw new RuntimeException('Missing failure capability.');
+                self::stage($f, 'page-a');
+                self::stage($f, 'page-b');
+                for ($i = 0; $i < 4; ++$i) {
+                    self::check($f->outbox->release(self::claim($f)), 'Release failed.');
+                }
+                self::check($f->outbox->claim(10) === null, 'Exceeded attempt budget.');
+                $first = $admin->failures(limit: 1);
+                $a = $first[0] ?? throw new RuntimeException('Missing first-page record.');
+                self::check(count($first) === 1, 'First page exceeded its limit.');
+                $next = $admin->failures($a->occurrence->id, 1);
+                $b = $next[0] ?? throw new RuntimeException('Missing next-page record.');
+                self::check(count($next) === 1 && strcmp($a->occurrence->id, $b->occurrence->id) < 0, 'Failure page order/cursor is wrong.');
+                self::check($admin->failures($b->occurrence->id, 1) === [], 'Unexpected trailing failure.');
+                foreach ([$a, $b] as $failure) {
+                    self::check($admin->discard($failure), 'Discard failed.');
+                }
+            },
+        ]);
+    }
+
+    /**
+     * Fresh authority with exactly one outbox slot and one tombstone slot,
+     * at least two registration slots and >= 3 attempts.
+     * @param callable(): StoreFixture $fresh
+     * @return array<string, Closure(): void>
+     */
+    public static function capacityCases(callable $fresh): array
+    {
+        return self::bind($fresh, [
+            'store: oversized batch cannot stage a prefix' => static function (StoreFixture $f): void {
+                $task = new ScheduledTask('large', 'report.run', '', new IntervalSchedule(self::at(), 1), MissedRunPolicy::CatchUp);
+                self::check($f->schedules->register(new ScheduleState($task, 0, self::at())), 'Registration failed.');
+                $f->setTime(self::at(1));
+                $planner = new Planner();
+                $plan = $planner->plan(self::state($f, 'large'), self::at(1), 2);
+                self::check($f->schedules->commit($plan) === CommitResult::Capacity, 'Oversized batch was accepted.');
+                $state = self::state($f, 'large');
+                self::check($state->revision === 0 && $state->nextRun == self::at() && $f->outbox->claim(10) === null, 'Rejected batch partially committed.');
+                self::check($f->schedules->commit($planner->plan($state, self::at(1), 1)) === CommitResult::Committed, 'Smaller batch did not recover.');
+                $d = self::claim($f);
+                self::check($d->occurrence->scheduledAt == self::at() && $f->outbox->acknowledge($d), 'Wrong occurrence after recovery.');
+            },
+            'store: capacity rejection is atomic' => static function (StoreFixture $f): void {
+                $s = $f->schedules;
+                self::stage($f, 'first');
+                self::check($s->register(self::initial('second')), 'Registration failed.');
+                $plan = (new Planner())->plan(self::state($f, 'second'), self::at(), 1);
+                self::check($s->commit($plan) === CommitResult::Capacity, 'Full outbox accepted another occurrence.');
+                self::check(self::state($f, 'second')->revision === 0 && self::state($f, 'second')->nextRun == self::at(), 'Capacity rejection advanced cursor.');
+                $a = self::claim($f);
+                self::check($a->occurrence->taskId === 'first' && $f->outbox->acknowledge($a), 'Rejected commit changed existing work.');
+                self::check($s->commit($plan) === CommitResult::Committed, 'Capacity was not recoverable.');
+                self::check($s->retire('first') === RetirementResult::Retired && $s->retire('second') === RetirementResult::Capacity, 'Tombstone capacity is not enforced.');
+                self::check($s->status('second') === RegistrationStatus::Registered && $s->replace('second', self::initial('third')) === ReplacementResult::Capacity && $s->status('third') === RegistrationStatus::Unknown, 'Rejected replacement changed lifecycle state.');
+                $b = self::claim($f);
+                self::check($b->occurrence->taskId === 'second' && $f->outbox->acknowledge($b), 'Lifecycle rejection changed staged work.');
+            },
+        ]);
+    }
+
+    /** @param callable(): StoreFixture $fresh
+     * @param array<string, Closure(StoreFixture): void> $cases
+     * @return array<string, Closure(): void>
+     */
+    private static function bind(callable $fresh, array $cases): array
+    {
+        $bound = [];
+        foreach ($cases as $name => $case) {
+            $bound[$name] = static function () use ($fresh, $case): void {
+                $fixture = $fresh();
+                $fixture->setTime(self::at());
+                $case($fixture);
+            };
+        }
+        return $bound;
+    }
+
+    private static function at(int $seconds = 0, int $micros = 0): DateTimeImmutable
+    {
+        $date = DateTimeImmutable::createFromFormat('U.u', sprintf('%d.%06d', self::BASE + $seconds, $micros));
+        if ($date === false) {
+            throw new RuntimeException('Invalid fixture instant.');
+        }
+        return $date->setTimezone(new DateTimeZone('UTC'));
+    }
+
+    private static function initial(string $id, int $offset = 0): ScheduleState
+    {
+        $date = self::at($offset);
+        return new ScheduleState(new ScheduledTask($id, 'report.run', 'payload', new OnceSchedule($date)), 0, $date);
+    }
+
+    private static function state(StoreFixture $f, string $id): ScheduleState
+    {
+        return $f->schedules->state($id) ?? throw new RuntimeException('Missing schedule snapshot.');
+    }
+
+    private static function stage(StoreFixture $f, string $id): void
+    {
+        self::check($f->schedules->register(self::initial($id)), 'Registration failed.');
+        $plan = (new Planner())->plan(self::state($f, $id), self::at(), 1);
+        self::check($f->schedules->commit($plan) === CommitResult::Committed, 'Staging failed.');
+    }
+
+    private static function claim(StoreFixture $f, int $seconds = 10): Delivery
+    {
+        return $f->outbox->claim($seconds) ?? throw new RuntimeException('Expected an available occurrence.');
+    }
+
+    /** @param callable(): mixed $operation */
+    private static function reject(callable $operation): void
+    {
+        try {
+            $operation();
+        } catch (\InvalidArgumentException) {
+            return;
+        }
+        throw new RuntimeException('Invalid argument was accepted.');
+    }
+
+    private static function check(bool $condition, string $message): void
+    {
+        if (!$condition) {
+            throw new RuntimeException($message);
+        }
+    }
+}

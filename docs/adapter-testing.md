@@ -1,0 +1,73 @@
+# Adapter conformance
+
+The optional `Componenta\Scheduler\Testing` namespace provides runner-independent
+acceptance scenarios. It ships with the package (not only `autoload-dev`) so
+another Composer library can use it without PHPUnit or a copy of the core tests.
+It does not add a runtime dependency or automatically run any tests.
+
+Each named closure creates its own isolated fixture. The fixture provides the
+schedule and outbox ports of the **same authority** and a callback that controls
+that authority's time, not merely the planner's clock. In a persistent adapter,
+wire this to a test-only database clock seam; changing an unrelated PHP clock
+is insufficient. Never expose a caller-controlled clock in production.
+The adapter's test harness owns setup/teardown (including cleanup on failure).
+For the deterministic quiescent profiles, due pages fill their limit when
+possible and eligible work is returned without contention; a deployment with
+concurrent writers or a bounded maintenance-only poll needs separate tests.
+
+| Method | Fixture profile |
+| --- | --- |
+| `StoreConformance::coreCases($fresh)` | At least 4 registrations, 3 outbox slots, 2 tombstones, at least 3 delivery attempts (or unlimited). |
+| `StoreConformance::boundedCases($fresh)` | Exactly 2 attempts per delivery cycle, room for 2 registrations and occurrences, administrative port exposed. |
+| `StoreConformance::capacityCases($fresh)` | Exactly 1 outbox slot and 1 tombstone slot, at least 2 registrations, at least 3 attempts (or unlimited). |
+
+Only run optional profiles supported by the adapter. Each factory must return an
+empty authority, including no tombstones, and the scenario sets its time to a
+fixed UTC instant before acting. A factory must not reserve IDs shared with
+other scenarios. The core suite checks the public behavior, not MemoryStore's
+object identity, private indexes, acquisition rotation order or count properties.
+
+Example with a real PSR-20 dependency and MemoryStore (substitute your own
+adapter and authoritative clock seam):
+
+```php
+use Componenta\Scheduler\MemoryStore;
+use Componenta\Scheduler\Testing\StoreConformance;
+use Componenta\Scheduler\Testing\StoreFixture;
+use Psr\Clock\ClockInterface;
+
+$fresh = static function (): StoreFixture {
+    $clock = new class implements ClockInterface {
+        public DateTimeImmutable $time;
+        public function now(): DateTimeImmutable { return $this->time; }
+    };
+    $store = new MemoryStore($clock);
+    return new StoreFixture($store, $store, static function (DateTimeImmutable $time) use ($clock): void {
+        $clock->time = $time;
+    }, $store);
+};
+
+foreach (StoreConformance::coreCases($fresh) as $name => $case) {
+    $case(); // throws on failure, even with zend.assertions disabled
+    echo "PASS $name\n";
+}
+```
+
+In PHPUnit/Pest, expose the named closures as data providers or individual test
+cases, report their names on failure, and perform adapter cleanup in the normal
+teardown. Use the same scenarios against a persistent adapter's public ports,
+not its in-memory substitute. The bundled core runner additionally tests a
+broken outbox wrapper which always acknowledges stale tokens; the portable
+lease-fencing case must fail with the expected diagnostic.
+
+## What these scenarios do not prove
+
+They execute sequential traces on a controlled fixture and do not prove
+transaction isolation, durable recovery, real database clock precision or
+cross-process fencing. For a database adapter, additionally test competing
+transactions through independent connections and processes, rollback between
+cursor and outbox writes, unknown commit, restart/reopen persistence,
+lease expiry against actual database time, worker/process loss after acceptance,
+query plans, resource budgets and migrations. If a database cannot represent
+binary payloads or exact timestamps, it must adapt the representation without
+changing the public values. See [the adapter acceptance requirements](contracts.md#required-adapter-acceptance-cases).
