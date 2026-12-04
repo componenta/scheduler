@@ -15,4 +15,5 @@
     <source>
         <include><directory>src</directory></include>
     </source>
+    <coverage includeUncoveredFiles="true" disableCodeCoverageIgnore="true"/>
 </phpunit>

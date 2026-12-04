@@ -394,7 +394,23 @@ composer install
 composer test             # PHPUnit runs the same cases using real PSR-20
 composer analyse          # PHPStan max
 composer check
+composer coverage        # requires PCOV or Xdebug
+composer mutate          # Infection, requires a coverage driver
 ```
+
+`composer coverage` checks all executable lines in `src`, including uncovered
+files and the portable conformance helpers, with a minimum of 95%. It emits
+Clover and HTML reports; `composer coverage:check` evaluates the existing
+report without rounding the comparison. Linux/PHP 8.4 CI runs the gate and
+retains reports even on a failed threshold. This is line coverage, not branch
+or path coverage.
+
+`composer mutate` uses Infection's default mutation profile across all of
+`src`, including uncovered code, with minimum overall and covered-code MSI of
+90%. Timeouts count as escaped. Full mutation testing is dispatched manually
+(or when the mutation workflow/configuration changes), rather than on every
+ordinary commit. It may exceed the CI time budget; an incomplete run is not a
+passing score. Reports are retained for review. See [quality measurement](docs/quality.md).
 
 The standalone fixture declares the PSR-20 signature for a dependency-free
 local run; it is not used as evidence of Composer dependency resolution.

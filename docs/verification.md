@@ -229,3 +229,19 @@ The mutation experiment was executed in disposable copies, one change at a
 time. The original source was not modified; all named scenarios subsequently
 passed on the unmodified implementation. These checks cover no real database
 or broker behavior. Composer and coverage drivers were unavailable locally.
+
+## Automated quality measurement
+
+The development manifest adds Infection 0.35 and a dedicated mutation workflow.
+PHPUnit explicitly includes uncovered files; the CI coverage job reports and
+requires at least 95% executable-line coverage. Infection uses the full `src`
+scope, default mutators with uncovered code included, minimum overall and
+covered-code MSI of 90%, and treats timeouts as escaped. Report artifacts are
+retained even on a threshold failure. The coverage gate has 13 independent
+synthetic report cases, including exact threshold, rounding, malformed data,
+empty denominator and invalid counts. See [quality.md](quality.md).
+
+The local environment lacks Composer, DOM and coverage drivers. The gate and
+its fixture script were linted; missing-report and invalid-argument failures
+were observed. The complete fixture run, Composer resolution, measured coverage
+and Infection MSI require the new CI results. No percentage is asserted here.

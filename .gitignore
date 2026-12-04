@@ -2,3 +2,10 @@
 /composer.lock
 /.phpunit.cache/
 /.phpstan.cache/
+/coverage.xml
+/coverage-html/
+/infection.json5
+/infection.log
+/infection-summary.log
+/infection-summary.json
+/infection-mutators.md

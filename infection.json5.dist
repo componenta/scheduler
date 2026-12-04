@@ -1,0 +1,17 @@
+{
+    "source": {"directories": ["src"]},
+    "testFramework": "phpunit",
+    "timeout": 60,
+    "threads": "auto",
+    "minMsi": 90,
+    "minCoveredMsi": 90,
+    "ignoreMsiWithNoMutations": false,
+    "timeoutsAsEscaped": true,
+    "logs": {
+        "text": "infection.log",
+        "summary": "infection-summary.log",
+        "summaryJson": "infection-summary.json",
+        "perMutator": "infection-mutators.md"
+    },
+    "mutators": {"@default": true}
+}

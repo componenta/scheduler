@@ -22,7 +22,7 @@ jobs:
           php-version: ${{ matrix.php }}
           extensions: dom, mbstring, xml, xmlwriter
           tools: composer:v2
-          coverage: none
+          coverage: ${{ matrix.os == 'ubuntu-latest' && matrix.php == '8.4' && 'pcov' || 'none' }}
       - run: php tests/run.php
       - run: composer validate --strict --no-check-lock
       - run: composer install --no-interaction --prefer-dist --no-plugins --no-scripts
@@ -31,3 +31,15 @@ jobs:
       - name: PHPBench smoke (no timing thresholds)
         if: matrix.os == 'ubuntu-latest' && matrix.php == '8.4'
         run: composer bench:smoke
+      - name: Coverage gate (95% executable lines)
+        if: matrix.os == 'ubuntu-latest' && matrix.php == '8.4'
+        run: composer coverage
+      - name: Retain coverage report
+        if: always() && matrix.os == 'ubuntu-latest' && matrix.php == '8.4'
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-report
+          path: |
+            coverage.xml
+            coverage-html/
+          if-no-files-found: warn
