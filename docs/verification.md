@@ -110,3 +110,14 @@ gates. The package remains a core preview, not a verified production distributed
 - 77 standalone cases, zero failures or runtime diagnostics on PHP 8.4.24;
   all 56 PHP source/test files passed lint. No durable or distributed storage
   claim is inferred from this reference adapter. CI for this change is separate.
+
+## Deferred publication retry policy
+
+- Seven additional scenarios were written first and all failed on the missing
+  API. All pass after implementation, covering exact fractional release time,
+  null/zero delays, invalid policy responses, original throwable identity,
+  recovery errors, claim and acknowledgement isolation, a real Fiber race
+  against a new acquisition and composition with bounded delivery/redrive.
+- 84 standalone cases, zero failures or runtime diagnostics on PHP 8.4.24;
+  all 60 PHP source/test files passed lint. No execution-level retry or
+  automatic heartbeat is claimed. Composer/PHPUnit/PHPStan CI is separate.

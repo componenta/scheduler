@@ -260,9 +260,35 @@ property. Renewal is cooperative: callers using the store directly can renew;
 `OutboxPublisher::publishOne()` does not automatically renew while a dispatcher
 is running.
 `OutboxPublisher::publishOne()` returns `Idle`, `Published` or `LeaseLost`.
-Exceptions from the dispatcher are propagated unchanged and the claim expires
+By default a dispatcher exception propagates unchanged and the claim expires
 for redelivery. A store exception can mean an unknown settlement. `Published`
 means acceptance AND acknowledgement, not completion of a business operation.
+
+### Deferred publication retry
+
+To explicitly release a failed publication for another attempt after a delay:
+
+```php
+$publisher = new OutboxPublisher(
+    store: $store,
+    dispatcher: $dispatcher,
+    leaseSeconds: 60,
+    retryPolicy: new FixedPublicationRetryPolicy(5),
+);
+```
+
+Implement `PublicationRetryPolicyInterface::delayAfterFailure()` to classify
+errors and choose a delay from 0 to 604800 seconds, or return null to leave the
+current claim until expiry. The policy receives the immutable occurrence,
+acquisition attempt and original throwable, but no lease token. The delay is
+measured from the store's release time; no sleeping or inline retry occurs.
+A stale release never affects a newer claim. The original dispatcher exception
+is still thrown, including when the release succeeds. If the policy or release
+throws, `PublicationRecoveryException` preserves both original throwable
+instances in `dispatchFailure` and `recoveryFailure`. Claim and acknowledgement
+errors are not passed to the policy; no alternate settlement is attempted.
+A policy returning null does not disable redelivery. Use a bounded delivery
+profile and operator recovery to limit the number of acquisitions.
 
 ### Bounded delivery and recovery
 

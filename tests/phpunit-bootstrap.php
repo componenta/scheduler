@@ -12,3 +12,4 @@ require __DIR__ . '/dst.php';
 require __DIR__ . '/exclusions.php';
 require __DIR__ . '/delivery.php';
 require __DIR__ . '/failures.php';
+require __DIR__ . '/publication.php';

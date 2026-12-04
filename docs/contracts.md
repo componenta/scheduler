@@ -213,10 +213,30 @@ from a remote store can be an unknown outcome, not proof of continued ownership.
 All handles to the same acquisition remain valid after renewal while its actual
 lease is unexpired; a subsequent claim rotates its token. No implicit heartbeat
 or interruption of the downstream work is promised.
-If a collaborator throws after an uncertain publish, no acknowledgement is
-attempted; the lease allows recovery with exactly the same ID. `LeaseLost` means
+If dispatch throws after an uncertain publish, no acknowledgement is attempted.
+The default behavior is to retain the claim until expiry. `LeaseLost` means
 downstream acceptance returned but the local acknowledgment was stale; another
 publisher may retry. Acknowledgement exceptions can have unknown outcomes.
+
+### Deferred publication retry policy
+
+An optional `PublicationRetryPolicyInterface` classifies only a thrown exception
+from `TaskDispatcherInterface::dispatch`, once for that acquisition. It receives
+the occurrence, acquisition attempt and original throwable; no settlement
+capability is passed. Returning null leaves the existing claim to expire. A
+non-null delay in 0..604800 seconds requests one fenced release, measured from
+store time, not publisher time. The publisher validates this range before
+requesting release. A contract violation or exception from the policy/release
+results in `PublicationRecoveryException` preserving both throwable identities;
+its previous exception is the original dispatch error. No alternate settlement
+is attempted after recovery failure. When release returns false, ownership was
+lost and the publisher must not settle the newer claim. In all other dispatch
+failure paths the original throwable is rethrown, not converted to a successful
+publish result. No internal retry loop, sleep or automatic lease renewal.
+Claim and acknowledgement exceptions bypass the policy and propagate unchanged.
+The downstream effect may have been accepted even when dispatch throws; all
+redeliveries preserve occurrence identity. The policy controls the next eligible
+publication time, not the execution of a business operation or its retry budget.
 
 ### Bounded acquisition profile
 
