@@ -12,6 +12,8 @@ interface OutboxStoreInterface
      * the store's time authority. A bounded delivery profile may also quarantine
      * exhausted eligible records without issuing a claim. Null means no acquisition,
      * not necessarily no maintenance; quarantined records are retained.
+     *
+     * @phpstan-impure
      */
     public function claim(int $leaseSeconds): ?Delivery;
 
@@ -21,15 +23,23 @@ interface OutboxStoreInterface
      * remain valid until release, acknowledgement or expiry. Return null if stale.
      * Duration is 1..604800 seconds. No mutation on invalid input or stale ownership.
      * A remote exception may mean unknown renewal; it does not prove ownership.
+     *
+     * @phpstan-impure
      */
     public function renew(Delivery $delivery, int $leaseSeconds): ?Delivery;
 
     /** Remove only if the token is current and the lease is strictly unexpired.
      * False means stale, expired or absent; no mutation to the occurrence.
      * An exception can mean unknown settlement. Never replace the occurrence ID.
+     *
+     * @phpstan-impure
      */
     public function acknowledge(Delivery $delivery): bool;
 
-    /** Release the current unexpired claim and defer eligibility by 0..604800 seconds. */
+    /**
+     * Release the current unexpired claim and defer eligibility by 0..604800 seconds.
+     *
+     * @phpstan-impure
+     */
     public function release(Delivery $delivery, int $delaySeconds = 0): bool;
 }
