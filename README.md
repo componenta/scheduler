@@ -81,6 +81,8 @@ idempotent business handler. The store is intentionally kept alive across ticks.
 | `CronSchedule($expression, $timezone)` | Five-field calendar cron with explicit timezone. |
 | `CronSchedule::daily/weekly/monthly(...)` | Convenience constructors over the same calendar rules. |
 | `CompositeSchedule($first, ...$others)` | Union of up to 64 direct members; equal instants produce a single run. |
+| `DateListSchedule(...$instants)` | Finite set of up to 10,000 input instants; sorts, deduplicates, and allows an empty set. |
+| `BoundedSchedule($schedule, $from, $until)` | Intersects any schedule with an inclusive absolute-time interval; either bound may be null. |
 
 `ScheduleInterface::nextRunAfter()` is exclusive; `previousRunAtOrBefore()`
 is inclusive. The latter is necessary for efficiently coalescing a long backlog.
@@ -90,6 +92,17 @@ search limits throw. Built-ins return native immutable UTC datetimes with
 whole-second precision. Queries may include fractional seconds. Registration and
 occurrence instants must be whole seconds. The supported UTC epoch is
 1970-01-01 through 9999-12-31 inclusive. `tick()` samples a PSR-20 clock once.
+
+Explicit date lists normalize all values to exact UTC seconds at construction.
+The readonly `instants` property is sorted and deduplicated; input count is
+limited before deduplication. Next/previous queries use binary search. Empty
+lists are valid and always exhausted. Bounded schedules normalize exact bounds,
+reject reversed intervals, include both endpoints only if the wrapped schedule
+has an occurrence there, and retain the original recurrence phase. A null
+bound means no additional restriction within the supported epoch. Queries in
+provably empty directions do not call the wrapped schedule; other collaborator
+errors (including search limits) propagate. Bounds are absolute instants, not
+local calendar dates, and do not collapse distinct DST-fold occurrences.
 
 Cron supports numbers, named months/weekdays, comma-separated lists, ascending
 ranges, `*`, `*/step`, range steps and the documented standard calendar macros

@@ -13,7 +13,7 @@ final class ContractTest extends TestCase
     /** @return iterable<string, array{Closure(): void}> */
     public static function scenarios(): iterable
     {
-        foreach (array_merge(cases(), oracleCases(), lifecycleCases()) as $name => $case) {
+        foreach (array_merge(cases(), oracleCases(), lifecycleCases(), scheduleCases()) as $name => $case) {
             yield $name => [$case];
         }
     }

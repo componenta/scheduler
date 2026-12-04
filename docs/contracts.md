@@ -18,6 +18,26 @@ and immutable while registered. A mutable external schedule or a changing tzdb
 cannot provide that promise. Production deployments should pin/coordinate tzdata
 versions or explicitly replan new generations after a rule change.
 
+## Schedule composition
+
+`DateListSchedule` accepts 0..10,000 exact whole-second instants, measured
+before deduplication. Construction sorts and normalizes to UTC. The readonly
+`instants` property exposes a list of native immutable dates; equal absolute
+instants collapse regardless of source timezone. Next/previous queries are
+O(log n) and obey the same exclusive/inclusive semantics as other schedules.
+
+`BoundedSchedule` intersects the wrapped schedule's occurrence set with the
+closed interval `[from, until]`, using the supported epoch endpoints when a
+bound is null. It accepts equal bounds, rejects reversed or fractional bounds,
+and never invents a run at a boundary. For next lookup, queries below `from`
+start at the first possible included instant; at/above `until` the result is
+null without delegation. Previous lookup clamps the observation to `until`
+and returns null without delegation below `from`. Other queries use the
+wrapped schedule's nearest-occurrence contract, validate directional and
+precision guarantees, and propagate collaborator errors. The inner schedule
+must remain deterministic and immutable. Composition with cron preserves the
+UTC identity of both occurrences in an ambiguous local-time fold.
+
 ## Registration
 
 - The caller supplies a unique generation ID, a handler alias, an opaque byte

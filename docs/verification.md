@@ -34,6 +34,12 @@ mutation scores. Minute-oracle zones use modern whole-minute offsets; separate
 explicit cases cover historical second offsets, a date-line gap and a half-hour
 DST fold. The model tests are finite sampled evidence, not proof for all inputs.
 
+7. Finite date lists and inclusive bounded schedules: seven scenarios written
+   before either class existed; all seven failed, then passed after implementation.
+   Added 3,000 next/previous query pairs against independent linear scanning,
+   exact boundaries, DST-fold composition and planning to exhaustion. Final
+   standalone run: 49 cases, zero failures/diagnostics; 46 PHP files linted.
+
 ## Release gates not executed locally
 
 - Composer dependency solve/install, PHPUnit, PHPStan, code-style tool.
