@@ -13,7 +13,7 @@ use InvalidArgumentException;
 use Psr\Clock\ClockInterface;
 
 /** Process-local reference adapter. No durability or cross-process synchronization. */
-final class MemoryStore implements ScheduleStoreInterface, OutboxStoreInterface
+final class MemoryStore implements ScheduleStoreInterface, OutboxStoreInterface, FailedOutboxStoreInterface
 {
     public const MAX_LEASE_SECONDS = 604800;
     /** @var array<string, ScheduleState> */
@@ -22,16 +22,22 @@ final class MemoryStore implements ScheduleStoreInterface, OutboxStoreInterface
     private array $retired = [];
     /** @var array<string, PendingOccurrence> */
     private array $outbox = [];
+    /** @var array<string, FailedOccurrence> */
+    private array $failed = [];
     private int $leaseClock = 0;
     private int $claimSequence = 0;
     public int $pendingCount { get => count($this->outbox); }
+    public int $failedCount { get => count($this->failed); }
     public int $scheduleCount { get => count($this->states); }
     public int $retiredCount { get => count($this->retired); }
 
-    public function __construct(private readonly ClockInterface $clock, private readonly int $outboxCapacity = 10000, private readonly int $scheduleCapacity = 10000, private readonly int $retiredCapacity = 10000)
+    public function __construct(private readonly ClockInterface $clock, private readonly int $outboxCapacity = 10000, private readonly int $scheduleCapacity = 10000, private readonly int $retiredCapacity = 10000, private readonly ?int $maxDeliveryAttempts = null)
     {
         if ($outboxCapacity < 1 || $scheduleCapacity < 1 || $retiredCapacity < 1) {
             throw new InvalidArgumentException('Store capacities must be positive.');
+        }
+        if ($maxDeliveryAttempts !== null && $maxDeliveryAttempts < 1) {
+            throw new InvalidArgumentException('Delivery attempt limit must be positive.');
         }
     }
 
@@ -176,7 +182,7 @@ final class MemoryStore implements ScheduleStoreInterface, OutboxStoreInterface
         if ($state === null || $state !== $expected || $state->paused || $state->nextRun === null) {
             return CommitResult::Conflict;
         }
-        if (count($plan->runTimes) > $this->outboxCapacity - $this->pendingCount) {
+        if (count($plan->runTimes) > $this->outboxCapacity - $this->pendingCount - $this->failedCount) {
             return CommitResult::Capacity;
         }
         // Prepare everything fallible before mutation. No user callbacks in the transition.
@@ -184,7 +190,7 @@ final class MemoryStore implements ScheduleStoreInterface, OutboxStoreInterface
         $staged = [];
         foreach ($plan->runTimes as $time) {
             $occurrence = new Occurrence($state->task, $time);
-            if (isset($this->outbox[$occurrence->id]) || isset($staged[$occurrence->id])) {
+            if (isset($this->outbox[$occurrence->id]) || isset($this->failed[$occurrence->id]) || isset($staged[$occurrence->id])) {
                 throw new ScheduleContractException('Unexpected duplicate occurrence identity.');
             }
             $staged[$occurrence->id] = new PendingOccurrence($occurrence, Time::MIN);
@@ -200,8 +206,23 @@ final class MemoryStore implements ScheduleStoreInterface, OutboxStoreInterface
     {
         self::validateDelay($leaseSeconds, 1);
         $now = $this->observeLeaseClock();
+        $exhausted = [];
         foreach ($this->outbox as $id => $entry) {
             if ($entry->availableAt > $now || ($entry->leaseUntil !== null && $entry->leaseUntil > $now)) {
+                continue;
+            }
+            if ($this->maxDeliveryAttempts !== null && $entry->attempts >= $this->maxDeliveryAttempts) {
+                // The last acquisition token stays available after release but
+                // without a live deadline it grants no authority. Derive a distinct
+                // failure generation so stale administrative requests cannot settle
+                // a later failure after redrive.
+                $token = $entry->token ?? throw new ScheduleContractException('Exhausted occurrence has no acquisition token.');
+                $exhausted[$id] = new FailedOccurrence(
+                    $entry->occurrence,
+                    hash('sha256', "componenta-scheduler:failure:v1\0" . $token),
+                    $entry->attempts,
+                    Time::atMicroseconds($now),
+                );
                 continue;
             }
             $until = self::deadline($now, $leaseSeconds);
@@ -213,6 +234,8 @@ final class MemoryStore implements ScheduleStoreInterface, OutboxStoreInterface
             $attempt = $entry->attempts + 1;
             $delivery = new Delivery($entry->occurrence, $token, Time::atMicroseconds($until), $attempt);
             $claimed = new PendingOccurrence($entry->occurrence, $entry->availableAt, $token, $until, $attempt);
+            // Commit prepared maintenance only after all fallible claim preparation.
+            $this->quarantine($exhausted);
             // Rotate the acquired item behind other pending entries. A poison
             // occurrence cannot indefinitely monopolize a finite eligible set.
             unset($this->outbox[$id]);
@@ -220,7 +243,66 @@ final class MemoryStore implements ScheduleStoreInterface, OutboxStoreInterface
             $this->claimSequence = $sequence;
             return $delivery;
         }
+        $this->quarantine($exhausted);
         return null;
+    }
+
+    /** @param array<string, FailedOccurrence> $exhausted */
+    private function quarantine(array $exhausted): void
+    {
+        foreach ($exhausted as $id => $failure) {
+            $this->failed[$id] = $failure;
+            unset($this->outbox[$id]);
+        }
+    }
+
+    public function failure(string $occurrenceId): ?FailedOccurrence
+    {
+        return $this->failed[$occurrenceId] ?? null;
+    }
+
+    public function failures(?string $afterId = null, int $limit = 100): array
+    {
+        if ($limit < 1 || $limit > 1000) {
+            throw new InvalidArgumentException('Invalid failure page limit.');
+        }
+        $ids = array_keys($this->failed);
+        sort($ids, SORT_STRING);
+        $page = [];
+        foreach ($ids as $id) {
+            if ($afterId !== null && strcmp($id, $afterId) <= 0) {
+                continue;
+            }
+            $page[] = $this->failed[$id];
+            if (count($page) === $limit) {
+                break;
+            }
+        }
+        return $page;
+    }
+
+    public function redrive(FailedOccurrence $failure): bool
+    {
+        $id = $failure->occurrence->id;
+        $stored = $this->failed[$id] ?? null;
+        if ($stored === null || $stored->failureId !== $failure->failureId) {
+            return false;
+        }
+        $entry = new PendingOccurrence($stored->occurrence, Time::MIN);
+        unset($this->failed[$id]);
+        $this->outbox[$id] = $entry;
+        return true;
+    }
+
+    public function discard(FailedOccurrence $failure): bool
+    {
+        $id = $failure->occurrence->id;
+        $stored = $this->failed[$id] ?? null;
+        if ($stored === null || $stored->failureId !== $failure->failureId) {
+            return false;
+        }
+        unset($this->failed[$id]);
+        return true;
     }
 
     public function renew(Delivery $delivery, int $leaseSeconds): ?Delivery
@@ -261,7 +343,7 @@ final class MemoryStore implements ScheduleStoreInterface, OutboxStoreInterface
         if ($entry === null || !self::owns($entry, $delivery, $now)) {
             return false;
         }
-        $this->outbox[$id] = new PendingOccurrence($entry->occurrence, self::deadline($now, $delaySeconds), attempts: $entry->attempts);
+        $this->outbox[$id] = new PendingOccurrence($entry->occurrence, self::deadline($now, $delaySeconds), token: $entry->token, attempts: $entry->attempts);
         return true;
     }
 

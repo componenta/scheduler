@@ -97,3 +97,16 @@ gates. The package remains a core preview, not a verified production distributed
 - 70 standalone cases, zero failures or runtime diagnostics on PHP 8.4.24;
   all 53 PHP source/test files passed lint. The preceding exclusions commit
   passed its CI matrix; this change requires its own Composer/PHPUnit/PHPStan CI.
+
+## Bounded publication attempts and failed outbox
+
+- Seven additional scenarios were written first and all failed on the missing
+  bounded profile. All pass after implementation, including a 2,500-step
+  independent model of claims, delayed release, renewal, exhaustion and redrive
+  with stale handles. Explicit tests cover final-claim acknowledgement, exact
+  deadline, shared capacity, stale administration across failure generations and
+  authorities, bounded paging and claim-preparation failure without partial
+  quarantine.
+- 77 standalone cases, zero failures or runtime diagnostics on PHP 8.4.24;
+  all 56 PHP source/test files passed lint. No durable or distributed storage
+  claim is inferred from this reference adapter. CI for this change is separate.

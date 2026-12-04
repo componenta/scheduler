@@ -8,7 +8,10 @@ interface OutboxStoreInterface
 {
     /** Atomically claim one available occurrence for 1..604800 seconds, or return null.
      * Every acquisition receives a fresh token and increments the occurrence's attempt
-     * count, beginning at one. Expiration uses the store's time authority.
+     * count, beginning at one (or one after an administrative redrive). Expiration uses
+     * the store's time authority. A bounded delivery profile may also quarantine
+     * exhausted eligible records without issuing a claim. Null means no acquisition,
+     * not necessarily no maintenance; quarantined records are retained.
      */
     public function claim(int $leaseSeconds): ?Delivery;
 

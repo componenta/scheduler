@@ -264,8 +264,40 @@ Exceptions from the dispatcher are propagated unchanged and the claim expires
 for redelivery. A store exception can mean an unknown settlement. `Published`
 means acceptance AND acknowledgement, not completion of a business operation.
 
-**Delivery is at-least-once under durable storage and continued polling, not
-exactly-once execution.** A crash or expired lease after successful acceptance
+### Bounded delivery and recovery
+
+By default, the store does not limit publication attempts. Configure
+`new MemoryStore($clock, maxDeliveryAttempts: 5)` to allow at most five
+acquisitions per delivery cycle, counting expired and explicitly released
+claims. At the final acquisition the holder can still renew and acknowledge.
+If it expires or is released, the next eligible poll quarantines it instead
+of acquiring it again. A delayed release must first become eligible. The same
+poll can acquire another item; `null` means no acquisition, not no maintenance.
+
+`FailedOutboxStoreInterface` exposes `failure($occurrenceId)` and bounded,
+binary-ID-ordered `failures(afterId: ..., limit: ...)` pages. A `FailedOccurrence`
+retains the original occurrence, a distinct failure ID, acquisition count and
+store-authoritative failure timestamp. It records an exhausted publication
+budget, **not** confirmed business failure or even confirmed non-delivery.
+There are no stored exception messages, traces or arbitrary diagnostics.
+
+- `redrive($failure)` atomically restores eligible work with the same occurrence
+  ID and payload, resets the acquisition count and clears the previous lease.
+- `discard($failure)` deliberately deletes that failed generation. Both methods
+  return false for missing or stale failure snapshots, including after redrive
+  followed by a newer failure. Do not retry an uncertain settlement with a
+  different failure identity. Inspect current state and reconcile first.
+- Pending and failed work share the configured `outboxCapacity`. Quarantine and
+  redrive do not free capacity; successful acknowledgement or explicit discard
+  do. Monitor both `pendingCount` and `failedCount`; a full store applies
+  backpressure rather than silently deleting work.
+
+The bound applies per delivery cycle; an explicit redrive starts a new one.
+A limited store requires continued polling and operator recovery of exhausted
+work. With `maxDeliveryAttempts: null`, the default behavior is unchanged.
+
+**Delivery is at-least-once under durable storage and continued polling (with
+recovery of exhausted work if bounded), not exactly-once execution.** A crash or expired lease after successful acceptance
 can cause repeat publication. Consumers must deduplicate by occurrence ID (for
 example with Componenta Idempotency), and define their own retry/dead-letter
 policy. The memory reference does not survive process loss. It clamps observed

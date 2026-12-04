@@ -218,8 +218,51 @@ attempted; the lease allows recovery with exactly the same ID. `LeaseLost` means
 downstream acceptance returned but the local acknowledgment was stale; another
 publisher may retry. Acknowledgement exceptions can have unknown outcomes.
 
+### Bounded acquisition profile
+
+`MemoryStore(maxDeliveryAttempts: null)` preserves the unbounded acquisition
+profile. A positive integer enables a maximum number of successful acquisitions
+per delivery cycle; zero/negative configuration is invalid. Claims lost to
+process failure and explicit releases count. Renewals do not count. The final
+live claim may acknowledge or renew normally. Only when an exhausted entry is
+otherwise eligible (its lease is absent/expired AND its delay has elapsed)
+does a claim operation quarantine it. A single poll may quarantine eligible
+exhausted records and still claim another entry, or return null after maintenance.
+The reference adapter prepares all fallible work (including deadline arithmetic,
+claim token and failure snapshots) before committing the encountered quarantines
+and optional acquisition together. Clock high-water observation is independent.
+No failure is quarantined solely because time passes without polling.
+
+A failure retains an immutable occurrence snapshot, positive acquisition count,
+store-authoritative microsecond observation time and an opaque failure generation
+ID. No business failure or lack of external effect is inferred. A released
+entry retains the last acquisition token internally for failure identity; absent
+lease expiry prevents it from granting authority. The new failure ID is distinct
+from the claim token and derived from its unique acquisition identity. A failure
+created after redrive has a fresh identity. The administrative interface
+`FailedOutboxStoreInterface` is separate from the publisher's acquisition port.
+`failure` observes one record; `failures(afterId, limit)` observes a page of at
+most 1..1000 in strictly increasing binary occurrence ID order after the optional
+exclusive ID. Separate pages are not a consistent snapshot; concurrent changes
+may affect the enumeration. Reads never mutate work or sample time.
+
+`redrive` and `discard` atomically compare the failure generation at the same
+occurrence ID. Missing or stale returns false with no mutation. Redrive clears
+failure/lease state, resets attempts to zero and makes the original occurrence
+immediately eligible without changing its ID or payload. Discard explicitly
+removes only the matching failed entry. Neither operation trusts caller-provided
+payload, time or attempt fields; the stored snapshot is authoritative. A remote
+exception can mean unknown outcome, requiring reconciliation. New failure
+snapshots cannot be affected by retries of a previous failure's operation.
+Pending and failed records share the outbox capacity; quarantine/redrive keep
+the total count unchanged, acknowledgement/discard release one slot. No implicit
+eviction. Limits are per cycle, not total attempts over all operator redrives.
+Production adapters supporting this profile must implement the administrative
+port with the same transition and identity guarantees, using real transactional
+storage. Delivery still requires an idempotent downstream effect boundary.
+
 The reference store is process-local, count-bounded (defaults 10,000 schedules,
-10,000 tombstones, and 10,000 pending entries; not a byte budget), scans and
+10,000 tombstones, and 10,000 pending plus failed entries; not a byte budget), scans and
 sorts due state, and scans pending entries. A durable adapter should index active due cursors and
 pending availability and use bounded SQL queries. Capacity tuning is caller-owned.
 A production adapter must specify cleanup, retention, authorization, error
@@ -231,7 +274,9 @@ Run the core cases, then real storage-specific integration tests: independent
 processes committing one snapshot, uniqueness conflicts, transaction rollback
 between cursor and insert, uncertain commit response, concurrent pause, exact
 lease expiry against authoritative database time, stale token, redelivery after
-crash, delayed release, full outbox and bounded indexed selection. Simulate
+crash, delayed release, full outbox and bounded indexed selection. For a bounded delivery profile, test
+quarantine after expiry/release, atomic maintenance with acquisition failure,
+capacity accounting, redrive/discard generation fencing and retained identity. Simulate
 process kill after downstream acceptance and before acknowledgement. Verify no
 loss, and verify that deduplication occurs at the actual business effect boundary.
 In-memory tests cannot establish any database, broker or distributed guarantee.
@@ -240,7 +285,7 @@ In-memory tests cannot establish any database, broker or distributed guarantee.
 
 Tombstone compaction or reuse, cancellation of already staged work,
 worker-level distributed exclusion, persistent storage, execution deadline,
-retry/dead-letter configuration, queue/CQRS adapters, command supervision and
+business-execution retry/dead-letter configuration, queue/CQRS adapters, command supervision and
 signal handling are not included. They are separate interfaces/packages because
 the owners of those guarantees differ. A lease is not a process timeout and
 cannot fence an external operation unless that service itself checks fencing.
