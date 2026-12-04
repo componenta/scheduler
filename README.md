@@ -83,6 +83,7 @@ idempotent business handler. The store is intentionally kept alive across ticks.
 | `CompositeSchedule($first, ...$others)` | Union of up to 64 direct members; equal instants produce a single run. |
 | `DateListSchedule(...$instants)` | Finite set of up to 10,000 input instants; sorts, deduplicates, and allows an empty set. |
 | `BoundedSchedule($schedule, $from, $until)` | Intersects any schedule with an inclusive absolute-time interval; either bound may be null. |
+| `ExcludedSchedule($schedule, ...$windows)` | Subtracts closed absolute-time exclusion windows without changing recurrence phase. |
 
 `ScheduleInterface::nextRunAfter()` is exclusive; `previousRunAtOrBefore()`
 is inclusive. The latter is necessary for efficiently coalescing a long backlog.
@@ -103,6 +104,31 @@ bound means no additional restriction within the supported epoch. Queries in
 provably empty directions do not call the wrapped schedule; other collaborator
 errors (including search limits) propagate. Bounds are absolute instants, not
 local calendar dates, and do not collapse distinct DST-fold occurrences.
+
+`ExcludedSchedule` takes up to 10,000 `ExclusionWindow` values. Each window
+has inclusive exact UTC-second endpoints; `ExclusionWindow::instant($at)`
+excludes a single instant. Empty input preserves the wrapped schedule. The
+readonly `windows` list is sorted, merged (including adjacent intervals) and
+canonical. A lookup jumps over whole excluded intervals instead of enumerating
+all their occurrences. Exclusions are absolute, so either occurrence of a
+repeated local time can be excluded separately. For local-date holidays, choose
+and convert the intended local boundaries explicitly. The decorator changes the
+occurrence set before missed-run policies apply; it does not cancel already
+staged occurrences or alter the phase of a recurring schedule.
+
+```php
+use Componenta\Scheduler\ExcludedSchedule;
+use Componenta\Scheduler\ExclusionWindow;
+
+$schedule = new ExcludedSchedule(
+    $schedule,
+    ExclusionWindow::instant(new DateTimeImmutable('2026-12-25T01:30:00Z')),
+    new ExclusionWindow(
+        new DateTimeImmutable('2026-12-31T22:00:00Z'),
+        new DateTimeImmutable('2027-01-01T04:59:59Z'),
+    ),
+);
+```
 
 Cron supports numbers, named months/weekdays, comma-separated lists, ascending
 ranges, `*`, `*/step`, range steps and the documented standard calendar macros

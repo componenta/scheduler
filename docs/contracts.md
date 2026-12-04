@@ -38,6 +38,31 @@ precision guarantees, and propagate collaborator errors. The inner schedule
 must remain deterministic and immutable. Composition with cron preserves the
 UTC identity of both occurrences in an ambiguous local-time fold.
 
+### Exclusion windows
+
+`ExcludedSchedule` is set subtraction: it returns exactly the wrapped
+schedule's occurrences outside the union of `ExclusionWindow` values. The
+window constructor requires two exact whole-second instants within the epoch,
+normalizes to native immutable UTC and rejects reversed bounds. Both endpoints
+are excluded. Equal endpoints denote one instant. The number of input windows
+is bounded at 10,000 before normalization; zero is allowed. The readonly
+`windows` snapshot sorts and merges overlapping and adjacent intervals, with
+no expansion of the excluded set. Other windows remain disjoint. A local-day
+blackout must be translated into absolute seconds by the caller.
+
+The decorator uses a binary search for interval membership and advances the
+underlying lookup beyond an excluded interval (strictly after its end or at
+most one second before its start). Each skipped window can be visited at most
+once per query; there are at most `k + 1` underlying schedule lookups when `k`
+normalized windows are skipped. There is no per-occurrence enumeration of
+an interval. Provably exhausted directions at the epoch bounds return null
+without delegation. Other collaborator errors propagate, including explicit
+search limits. Returned dates are validated by the same directional and
+precision guards as other compositions. Like `BoundedSchedule`, the inner
+schedule must remain immutable and deterministic; a changed exclusion set
+requires a new registration generation. This does not revoke prior outbox
+entries and is not an execution-time authorization or cancellation check.
+
 ## Cron offset policies
 
 A cron expression selects local wall labels with whole-minute precision. A

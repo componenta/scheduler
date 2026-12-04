@@ -15,7 +15,8 @@ require __DIR__ . '/oracles.php';
 require __DIR__ . '/lifecycle.php';
 require __DIR__ . '/schedules.php';
 require __DIR__ . '/dst.php';
-$cases = array_merge(\Componenta\Scheduler\Tests\cases(), \Componenta\Scheduler\Tests\oracleCases(), \Componenta\Scheduler\Tests\lifecycleCases(), \Componenta\Scheduler\Tests\scheduleCases(), \Componenta\Scheduler\Tests\dstCases());
+require __DIR__ . '/exclusions.php';
+$cases = array_merge(\Componenta\Scheduler\Tests\cases(), \Componenta\Scheduler\Tests\oracleCases(), \Componenta\Scheduler\Tests\lifecycleCases(), \Componenta\Scheduler\Tests\scheduleCases(), \Componenta\Scheduler\Tests\dstCases(), \Componenta\Scheduler\Tests\exclusionCases());
 $failed = 0;
 foreach ($cases as $name => $case) {
     try { $case(); echo "PASS $name\n"; } catch (Throwable $e) { ++$failed; fwrite(STDERR, "FAIL $name: {$e->getMessage()}\n"); }

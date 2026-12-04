@@ -73,3 +73,16 @@ gates. The package remains a core preview, not a verified production distributed
   a runtime inspection, not a proof about every future or modified tzdb.
 - The previous commit's CI passed. Composer/PHPUnit/PHPStan for this change
   require its own CI result; no local coverage or mutation result is asserted.
+
+## Exclusion intervals
+
+- Seven additional scenarios were written first; all failed on the missing
+  types. After implementing ExclusionWindow and ExcludedSchedule, all passed.
+- 64 standalone cases, zero failures or diagnostics on PHP 8.4.24. All 52
+  source/test PHP files passed lint. 3,000 further independent finite-set
+  subtraction query pairs cover normalization, bounds and holes; explicit
+  controls cover both epoch ends, offset-equivalent instants, fold identity,
+  nested decorators, invalid extension responses, and skipping a billion-second
+  interval using bounded underlying lookups rather than enumerating its runs.
+- The preceding DST commit passed CI on PHP 8.4/8.5 Linux and PHP 8.4 Windows,
+  including Composer, PHPUnit and PHPStan. CI for this change is separate.
