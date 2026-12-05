@@ -192,6 +192,7 @@ final class StoreConformance
                 foreach ([$a, $b] as $failure) {
                     self::check($admin->discard($failure), 'Discard failed.');
                 }
+                self::check($admin->failures() === [], 'Discarded records remained visible.');
             },
         ]);
     }

@@ -23,6 +23,7 @@ require_once __DIR__ . '/guards.php';
 require_once __DIR__ . '/mutation-boundaries.php';
 require_once __DIR__ . '/conformance-faults.php';
 require_once __DIR__ . '/calendar-oracle.php';
+require_once __DIR__ . '/mutation-audit.php';
 
 /**
  * @param array<string, Closure(): void> ...$groups
@@ -48,5 +49,5 @@ function mergeCases(array ...$groups): array
 /** @return non-empty-array<string, Closure(): void> */
 function suiteCases(): array
 {
-    return mergeCases(cases(), oracleCases(), lifecycleCases(), scheduleCases(), dstCases(), exclusionCases(), deliveryCases(), failureCases(), publicationCases(), indexCases(), outboxIndexCases(), conformanceCases(), guardCases(), mutationBoundaryCases(), conformanceFaultCases(), calendarOracleCases());
+    return mergeCases(cases(), oracleCases(), lifecycleCases(), scheduleCases(), dstCases(), exclusionCases(), deliveryCases(), failureCases(), publicationCases(), indexCases(), outboxIndexCases(), conformanceCases(), guardCases(), mutationBoundaryCases(), conformanceFaultCases(), calendarOracleCases(), mutationAuditCases());
 }

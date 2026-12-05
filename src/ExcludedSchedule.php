@@ -21,7 +21,7 @@ final readonly class ExcludedSchedule implements ScheduleInterface
         if (count($windows) > self::MAX_WINDOWS) {
             throw new InvalidArgumentException('Exclusions accept at most 10000 input windows.');
         }
-        $windows = array_values($windows);
+        // usort also reindexes named variadic arguments as a list.
         usort($windows, static fn (ExclusionWindow $a, ExclusionWindow $b): int => $a->from <=> $b->from);
         $normalized = [];
         foreach ($windows as $window) {

@@ -17,6 +17,12 @@ Built-in schedules are immutable; custom schedules must also remain deterministi
 and immutable while registered. A mutable external schedule or a changing tzdb
 cannot provide that promise. Production deployments should pin/coordinate tzdata
 versions or explicitly replan new generations after a rule change.
+The in-process ports are trusted application boundaries. Immutability relies on
+the normal `DateTimeImmutable` and `DateTimeZone` APIs; deliberate invocation
+of native magic hydration methods, reflection writes or crafted PHP object
+unserialization is not a supported state transition. Do not expose native object
+deserialization or these live authorities to untrusted input.
+
 
 ## Schedule composition
 
@@ -324,3 +330,11 @@ business-execution retry/dead-letter configuration, queue/CQRS adapters, command
 signal handling are not included. They are separate interfaces/packages because
 the owners of those guarantees differ. A lease is not a process timeout and
 cannot fence an external operation unless that service itself checks fencing.
+
+## Local dispatch guard lifetime
+
+`NonOverlappingDispatcher` owns only its own active dispatch set. Copying that
+set while a call is suspended can leave an orphaned lock in the copy. A guard
+therefore rejects cloning, serialization and deserialization; construct a fresh
+instance explicitly when independent coordination is wanted. It cannot provide
+cross-process mutual exclusion, and the wrapped dispatcher remains application-owned.

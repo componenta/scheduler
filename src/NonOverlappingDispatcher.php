@@ -17,6 +17,21 @@ final class NonOverlappingDispatcher implements TaskDispatcherInterface
 
     public function __construct(private readonly TaskDispatcherInterface $inner) {}
 
+    // Active dispatch ownership belongs to this live instance only.
+    private function __clone() {}
+
+    /** @return never */
+    public function __serialize(): array
+    {
+        throw new \LogicException('A live dispatch guard cannot be serialized.');
+    }
+
+    /** @param array<array-key, mixed> $data */
+    public function __unserialize(array $data): void
+    {
+        throw new \LogicException('A live dispatch guard cannot be restored by unserialization.');
+    }
+
     public function dispatch(Occurrence $occurrence): void
     {
         $key = 'task:' . $occurrence->taskId;

@@ -229,6 +229,7 @@ function conformanceFaultCases(): array
                 ['failures', 2, static fn (array $page) => [$page[0], $page[0]], 'Failure page order/cursor is wrong.'],
                 ['failures', 3, static fn () => [$fakeFailure()], 'Unexpected trailing failure.'],
                 ['discard', 1, $flip, 'Discard failed.'],
+                ['failures', 4, static fn () => [$fakeFailure()], 'Discarded records remained visible.'],
             ],
         ],
         'capacity' => [

@@ -334,7 +334,9 @@ item cannot monopolize a finite eligible set.
 `NonOverlappingDispatcher` is an optional **local synchronous** decorator. It
 rejects concurrent or reentrant calls for the same task through that instance,
 releases its guard on exceptions and does not guarantee exclusion across hosts,
-queue workers or different generations. The actual execution adapter must own
+queue workers or different generations. Like `MemoryStore`, it is a live
+process-local authority: cloning and serialization/hydration are rejected.
+Create another instance for a separate guard. The actual execution adapter must own
 cross-process overlap, fencing, lease renewal and start deadlines; publishing
 under a lease cannot guarantee that a remote worker has finished. The core
 never attempts to interrupt arbitrary PHP code.
