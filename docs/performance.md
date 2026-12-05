@@ -107,7 +107,7 @@ and [runner guide](https://phpbench.readthedocs.io/en/latest/guides/benchmark-ru
 
 | Class | Subjects | Variants |
 | --- | --- | --- |
-| ScheduleBench | Interval pair, dense/sparse cron pair, repeated local time pair, large exclusion jump, catch-up batch, latest backlog | Fixed calendar and elapsed queries |
+| ScheduleBench | Interval pair, dense/sparse cron pair, repeated local time pair, large exclusion jump, catch-up batch, latest backlog, flat/shared union pair | Fixed calendar, elapsed and union queries |
 | MemoryStoreBench | Empty/first/ten/1,000 due queries, all-busy polling, sparse claim/release, drain, drain after simultaneous expiry | 1,000 and 10,000 records |
 
 Fixture creation is outside timed subjects. Each subject uses five iterations;
@@ -120,7 +120,28 @@ includes the lightweight result validation in the benchmark subject. Calendar
 lookup pairs report the cost of both directions together. Drain reports the
 whole batch, not a single claim.
 
-`composer bench:smoke` executes one iteration and revolution of all 23 variants
+`composer bench:smoke` executes one iteration and revolution of all 25 variants
 without timing thresholds. CI runs it on Linux/PHP 8.4. Use the existing
 standalone script for before/after comparisons and retained heap estimates;
 PHPBench measures isolated samples rather than replacing those scenarios.
+
+## Shared schedule union graphs
+
+Each lookup walks the reachable union graph in first encounter order, with a
+local identity set and explicit stack. Every distinct union node is expanded
+once; every distinct opaque leaf is queried once. Traversal overhead is O(V+E)
+for V distinct objects and E direct member references of reachable union nodes,
+plus the leaf lookup costs. This is not a bound on arbitrary user-defined leaf
+implementations or on unions reached through opaque decorators.
+
+A local PHP 8.4.24 CLI probe (OPcache disabled, median of three fresh process
+runs) on a depth-18 graph with two references to the same child at each level
+reduced the leaf invocation count from 262,144 to 1, and the cold next lookup
+from 1,277.930 ms to 0.745 ms. Cold timings include class loading. The count
+is the primary reproducible regression assertion; no wall-clock threshold is
+imposed. Flat unions of 2, 8 and 64 distinct interval leaves were also sampled
+(median of five batches of 2,000 lookups): 6.202/23.921/164.818 microseconds
+before versus 6.718/22.819/170.083 microseconds after. These short local samples
+indicate a small overhead for some flat workloads, not a universal speedup.
+The two PHPBench union subjects permit repeatable measurements with the actual
+Composer runtime.

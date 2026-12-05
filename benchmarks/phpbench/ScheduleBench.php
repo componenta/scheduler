@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Componenta\Scheduler\Benchmarks;
 
-use Componenta\Scheduler\{CronSchedule, ExcludedSchedule, ExclusionWindow, IntervalSchedule, MissedRunPolicy, Planner, ScheduleState, ScheduledTask};
+use Componenta\Scheduler\{CompositeSchedule, CronSchedule, ExcludedSchedule, ExclusionWindow, IntervalSchedule, MissedRunPolicy, Planner, ScheduleState, ScheduledTask};
 use DateTimeImmutable;
 use DateTimeZone;
 use PhpBench\Attributes as Bench;
@@ -16,6 +16,8 @@ use RuntimeException;
 final class ScheduleBench
 {
     private IntervalSchedule $interval;
+    private CompositeSchedule $flatUnion;
+    private CompositeSchedule $sharedUnion;
     private CronSchedule $dense;
     private CronSchedule $sparse;
     private CronSchedule $fold;
@@ -33,6 +35,12 @@ final class ScheduleBench
         $this->query = new DateTimeImmutable('2026-10-25T01:00:00Z');
         $this->foldQuery = $this->query;
         $this->interval = new IntervalSchedule($this->epoch, 1);
+        $this->flatUnion = new CompositeSchedule($this->interval, new IntervalSchedule($this->epoch, 2));
+        $shared = new CompositeSchedule($this->interval, $this->interval);
+        for ($i = 1; $i < 18; ++$i) {
+            $shared = new CompositeSchedule($shared, $shared);
+        }
+        $this->sharedUnion = $shared;
         $this->dense = new CronSchedule('* * * * *', new DateTimeZone('UTC'));
         $this->sparse = new CronSchedule('0 12 29 FEB *');
         $this->fold = CronSchedule::daily(2, 30, new DateTimeZone('Europe/Stockholm'));
@@ -46,6 +54,22 @@ final class ScheduleBench
     {
         if ($this->interval->nextRunAfter($this->query) === null || $this->interval->previousRunAtOrBefore($this->query) === null) {
             throw new RuntimeException('Unexpected exhausted interval.');
+        }
+    }
+
+    public function benchFlatUnionPair(): void
+    {
+        if ($this->flatUnion->nextRunAfter($this->query)?->getTimestamp() !== $this->query->getTimestamp() + 1 ||
+            $this->flatUnion->previousRunAtOrBefore($this->query) != $this->query) {
+            throw new RuntimeException('Incorrect flat union result.');
+        }
+    }
+
+    public function benchSharedUnionPair(): void
+    {
+        if ($this->sharedUnion->nextRunAfter($this->query)?->getTimestamp() !== $this->query->getTimestamp() + 1 ||
+            $this->sharedUnion->previousRunAtOrBefore($this->query) != $this->query) {
+            throw new RuntimeException('Incorrect shared union result.');
         }
     }
 

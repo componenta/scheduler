@@ -26,6 +26,16 @@ deserialization or these live authorities to untrusted input.
 
 ## Schedule composition
 
+`CompositeSchedule` is set union. It retains the original ordered list of
+1..64 direct member objects, including repeated references. Each lookup
+traverses nested union nodes iteratively and evaluates a distinct leaf object
+once, in first encounter order. Other schedule types are opaque leaves: the
+union does not flatten decorators whose own lookup can transform the query.
+Deduplication is by object identity, scoped to one union lookup, not by class,
+serialized definition or a cache across queries. The deterministic immutable
+schedule contract makes repeated identical queries redundant. Collaborator
+exceptions propagate and are not converted into exhausted schedules.
+
 `DateListSchedule` accepts 0..10,000 exact whole-second instants, measured
 before deduplication. Construction sorts and normalizes to UTC. The readonly
 `instants` property exposes a list of native immutable dates; equal absolute
