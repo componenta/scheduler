@@ -94,6 +94,9 @@ function conformanceFaultCases(): array
     $attempt = static fn (Delivery $d): Delivery => new Delivery($d->occurrence, $d->token, $d->leaseUntil, $d->attempt + 1);
     $deadline = static fn (Delivery $d): Delivery => new Delivery($d->occurrence, $d->token, $d->leaseUntil->modify('+1 second'), $d->attempt);
     $wrongTask = static fn (Delivery $d): Delivery => new Delivery(wrongOccurrence($d->occurrence), $d->token, $d->leaseUntil, $d->attempt);
+    $wrongPayload = static fn (Delivery $d): Delivery => new Delivery(wrongOccurrence($d->occurrence, $d->occurrence->taskId, payload: 'truncated'), $d->token, $d->leaseUntil, $d->attempt);
+    $wrongHandler = static fn (Delivery $d): Delivery => new Delivery(wrongOccurrence($d->occurrence, $d->occurrence->taskId, handler: 'wrong.handler'), $d->token, $d->leaseUntil, $d->attempt);
+    $wrongFailurePayload = static fn (FailedOccurrence $f): FailedOccurrence => new FailedOccurrence(wrongOccurrence($f->occurrence, $f->occurrence->taskId, payload: 'truncated'), $f->failureId, $f->attempts, $f->failedAt);
     $ghost = static function (): Delivery {
         $instant = at(1767225600);
         $task = new ScheduledTask('ghost', 'report.run', '', new OnceSchedule($instant));
@@ -157,16 +160,22 @@ function conformanceFaultCases(): array
                 ['retire', 2, static fn () => RetirementResult::Missing, 'Repeated retirement is not idempotent.'],
                 ['replace', 2, static fn () => ReplacementResult::DuplicateId, 'Replacement history was lost.'],
                 ['claim', 1, $wrongTask, 'Previously staged work was lost.'],
+                ['claim', 1, $wrongPayload, 'Previously staged work was lost.'],
+                ['claim', 1, $wrongHandler, 'Previously staged work was lost.'],
                 ['acknowledge', 1, $flip, 'Retired work was restaged.'],
                 ['claim', 2, $ghost, 'Retired work was restaged.'],
             ],
             'store: lease expiry and fencing' => [
                 ['claim', 1, $attempt, 'Incorrect initial lease or attempt.'],
                 ['claim', 1, $deadline, 'Incorrect initial lease or attempt.'],
+                ['claim', 1, $wrongPayload, 'Incorrect initial lease or attempt.'],
                 ['claim', 2, $ghost, 'Lease was shortened.'],
                 ['acknowledge', 1, $flip, 'Expired acknowledgement must fail.'],
                 ['claim', 3, $attempt, 'Redelivery identity/attempt is wrong.'],
                 ['claim', 3, $wrongTask, 'Redelivery identity/attempt is wrong.'],
+                ['claim', 3, $wrongPayload, 'Redelivery identity/attempt is wrong.'],
+                ['claim', 3, $wrongHandler, 'Redelivery identity/attempt is wrong.'],
+                ['claim', 3, $deadline, 'Redelivery identity/attempt is wrong.'],
                 ['renew', 1, $ghost, 'Stale token retained authority.'],
                 ['release', 1, $flip, 'Stale token retained authority.'],
                 ['acknowledge', 2, $flip, 'Stale token retained authority.'],
@@ -174,16 +183,25 @@ function conformanceFaultCases(): array
                 ['claim', 4, $ghost, 'Current acknowledgement did not settle.'],
             ],
             'store: renewal and delayed release' => [
+                ['claim', 1, $wrongPayload, 'Incorrect initial renewal acquisition.'],
+                ['claim', 1, $deadline, 'Incorrect initial renewal acquisition.'],
                 ['renew', 1, $deadline, 'Renewal shortened lease.'],
                 ['renew', 1, static fn () => null, 'Renewal shortened lease.'],
+                ['renew', 1, $wrongPayload, 'Renewal shortened lease.'],
+                ['renew', 1, $wrongHandler, 'Renewal shortened lease.'],
+                ['renew', 1, $attempt, 'Renewal shortened lease.'],
                 ['renew', 2, $deadline, 'Renewal changed acquisition identity or deadline.'],
                 ['renew', 2, $attempt, 'Renewal changed acquisition identity or deadline.'],
+                ['renew', 2, $wrongPayload, 'Renewal changed acquisition identity or deadline.'],
+                ['renew', 2, $wrongHandler, 'Renewal changed acquisition identity or deadline.'],
                 ['renew', 2, static fn (Delivery $d) => new Delivery($d->occurrence, 'wrong-token', $d->leaseUntil, $d->attempt), 'Renewal changed acquisition identity or deadline.'],
                 ['release', 1, $flip, 'Earlier snapshot of renewed acquisition lost authority.'],
                 ['acknowledge', 1, $flip, 'Released token remained live.'],
                 ['claim', 2, $ghost, 'Delayed release became ready too early.'],
                 ['claim', 3, $attempt, 'Released occurrence was not recovered.'],
                 ['claim', 3, $wrongTask, 'Released occurrence was not recovered.'],
+                ['claim', 3, $wrongPayload, 'Released occurrence was not recovered.'],
+                ['claim', 3, $deadline, 'Released occurrence was not recovered.'],
                 ['acknowledge', 2, $flip, 'Recovery acknowledgement failed.'],
             ],
             'store: invalid lease arguments do not settle an occurrence' => [
@@ -199,11 +217,16 @@ function conformanceFaultCases(): array
         ],
         'bounded' => [
             'store: exhausted attempts and fenced recovery' => [
+                ['claim', 1, $wrongPayload, 'Incorrect initial bounded acquisition.'],
+                ['claim', 1, $deadline, 'Incorrect initial bounded acquisition.'],
                 ['claim', 2, $attempt, 'Final acquisition was not allowed.'],
+                ['claim', 2, $wrongPayload, 'Final acquisition was not allowed.'],
+                ['claim', 2, $deadline, 'Final acquisition was not allowed.'],
                 ['failure', 1, $fakeFailure, 'Final acquisition was not allowed.'],
                 ['release', 1, $flip, 'Final release failed.'],
                 ['claim', 3, $ghost, 'Exceeded attempt budget.'],
                 ['failure', 2, static fn () => null, 'Exhausted occurrence was lost.'],
+                ['failure', 2, $wrongFailurePayload, 'Failure snapshot changed identity, time or attempts.'],
                 ['failure', 2, static fn (FailedOccurrence $f) => new FailedOccurrence($f->occurrence, $f->failureId, 3, $f->failedAt), 'Failure snapshot changed identity, time or attempts.'],
                 ['failure', 2, static fn (FailedOccurrence $f) => new FailedOccurrence($f->occurrence, $f->failureId, $f->attempts, $f->failedAt->modify('+1 second')), 'Failure snapshot changed identity, time or attempts.'],
                 ['failure', 2, static fn (FailedOccurrence $f) => new FailedOccurrence(wrongOccurrence($f->occurrence), $f->failureId, $f->attempts, $f->failedAt), 'Failure snapshot changed identity, time or attempts.'],
@@ -211,10 +234,16 @@ function conformanceFaultCases(): array
                 ['redrive', 2, $flip, 'Redrive did not fence the failure generation.'],
                 ['claim', 4, $attempt, 'Redrive did not reset the acquisition cycle.'],
                 ['claim', 4, $wrongTask, 'Redrive did not reset the acquisition cycle.'],
+                ['claim', 4, $wrongPayload, 'Redrive did not reset the acquisition cycle.'],
+                ['claim', 4, $deadline, 'Redrive did not reset the acquisition cycle.'],
+                ['claim', 5, $wrongPayload, 'Second failure acquisition changed.'],
+                ['claim', 5, $attempt, 'Second failure acquisition changed.'],
+                ['claim', 5, $deadline, 'Second failure acquisition changed.'],
                 ['release', 2, $flip, 'Release failed.'],
                 ['release', 3, $flip, 'Second failure was not quarantined.'],
                 ['claim', 6, $ghost, 'Second failure was not quarantined.'],
                 ['failure', 3, static fn () => null, 'Missing second failure.'],
+                ['failure', 3, $wrongFailurePayload, 'Second failure snapshot changed.'],
                 ['discard', 1, $flip, 'Old failure can settle a new generation.'],
                 ['redrive', 3, $flip, 'Old failure can settle a new generation.'],
                 ['discard', 2, $flip, 'Discard failed.'],
@@ -225,8 +254,10 @@ function conformanceFaultCases(): array
                 ['claim', 5, $ghost, 'Exceeded attempt budget.'],
                 ['failures', 1, static fn () => [], 'Missing first-page record.'],
                 ['failures', 1, static fn (array $page) => [$page[0], $page[0]], 'First page exceeded its limit.'],
+                ['failures', 1, static fn (array $page) => [$wrongFailurePayload($page[0])], 'First failure snapshot changed.'],
                 ['failures', 2, static fn () => [], 'Missing next-page record.'],
                 ['failures', 2, static fn (array $page) => [$page[0], $page[0]], 'Failure page order/cursor is wrong.'],
+                ['failures', 2, static fn (array $page) => [$wrongFailurePayload($page[0])], 'Next failure snapshot changed.'],
                 ['failures', 3, static fn () => [$fakeFailure()], 'Unexpected trailing failure.'],
                 ['discard', 1, $flip, 'Discard failed.'],
                 ['failures', 4, static fn () => [$fakeFailure()], 'Discarded records remained visible.'],

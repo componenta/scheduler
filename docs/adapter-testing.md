@@ -26,6 +26,12 @@ empty authority, including no tombstones, and the scenario sets its time to a
 fixed UTC instant before acting. A factory must not reserve IDs shared with
 other scenarios. The core suite checks the public behavior, not MemoryStore's
 object identity, private indexes, acquisition rotation order or count properties.
+The staged occurrence is compared against the original fixture values, not just
+against an earlier store response. Binary payload (including NUL and non-UTF-8
+bytes), handler alias, registration/occurrence ID and exact UTC instant must
+survive acknowledgement eligibility, renewal, expiry, release, quarantine,
+redrive and failure-page reads. Acquisition attempts and deadlines are checked
+against the fixture's controlled clock; identical task IDs alone are insufficient.
 
 Example with a real PSR-20 dependency and MemoryStore (substitute your own
 adapter and authoritative clock seam):
