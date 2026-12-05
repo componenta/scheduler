@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace Componenta\Scheduler\Tests;
 
 use Closure;
-use Componenta\Scheduler\{CommitResult, Delivery, FailedOccurrence, FailedOutboxStoreInterface, MemoryStore, Occurrence, OnceSchedule, OutboxStoreInterface, RegistrationStatus, ReplacementResult, RetirementResult, SchedulePlan, ScheduleState, ScheduleStoreInterface, ScheduledTask};
+use Componenta\Scheduler\{CommitResult, Delivery, FailedOccurrence, FailedOutboxStoreInterface, IntervalSchedule, MemoryStore, MissedRunPolicy, Occurrence, OnceSchedule, OutboxStoreInterface, RegistrationStatus, ReplacementResult, RetirementResult, ScheduleInterface, SchedulePlan, ScheduleState, ScheduleStoreInterface, ScheduledTask};
 use Componenta\Scheduler\Testing\{StoreConformance, StoreFixture};
 use DateTimeImmutable;
 use InvalidArgumentException;
@@ -85,6 +85,24 @@ function wrongOccurrence(Occurrence $original, string $id = 'wrong', ?string $ha
     return new Occurrence(new ScheduledTask($id, $handler ?? $original->handler, $payload ?? $original->payload, new OnceSchedule($original->scheduledAt)), $original->scheduledAt);
 }
 
+/** Test-only view of a schedule: equivalent in another timezone, or corrupt one direction. */
+function scheduleView(ScheduleState $state, ?string $missingDirection = null): ScheduleState
+{
+    $task = $state->task;
+    $view = new class($task->schedule, $missingDirection) implements ScheduleInterface {
+        public function __construct(private ScheduleInterface $inner, private ?string $missingDirection) {}
+        public function nextRunAfter(DateTimeImmutable $after): ?DateTimeImmutable
+        {
+            return $this->missingDirection === 'next' ? null : $this->inner->nextRunAfter($after)?->setTimezone(new \DateTimeZone('+05:45'));
+        }
+        public function previousRunAtOrBefore(DateTimeImmutable $at): ?DateTimeImmutable
+        {
+            return $this->missingDirection === 'previous' ? null : $this->inner->previousRunAtOrBefore($at)?->setTimezone(new \DateTimeZone('-03:30'));
+        }
+    };
+    return new ScheduleState(new ScheduledTask($task->id, $task->handler, $task->payload, $view, $task->missedRunPolicy, $task->graceSeconds), $state->revision, $state->nextRun, $state->paused);
+}
+
 /** @return array<string, Closure(): void> */
 function conformanceFaultCases(): array
 {
@@ -124,6 +142,43 @@ function conformanceFaultCases(): array
                 ['due', 3, array_reverse(...), 'Paused work appeared in due page.'],
                 ['setPaused', 3, $flip, 'Resume failed.'],
                 ['state', 4, $revision, 'Resume did not advance revision.'],
+            ],
+            'store: registration definition survives lifecycle transitions' => [
+                ['register', 1, $flip, 'Registration failed.'],
+                ['state', 1, static fn () => null, 'Missing schedule snapshot.'],
+                ['state', 1, $revision, 'Registration snapshot changed.'],
+                ['state', 1, $cursor, 'Registration snapshot changed.'],
+                ['register', 2, $flip, 'Duplicate registration changed identity.'],
+                ['state', 2, $revision, 'Duplicate changed task definition.'],
+                ['state', 2, $cursor, 'Duplicate changed task definition.'],
+                ['state', 2, static fn (ScheduleState $s) => new ScheduleState(new ScheduledTask('wrong-id', $s->task->handler, $s->task->payload, $s->task->schedule, $s->task->missedRunPolicy, $s->task->graceSeconds), $s->revision, $s->nextRun, $s->paused), 'Duplicate changed task definition.'],
+                ['state', 2, static fn (ScheduleState $s) => new ScheduleState(new ScheduledTask($s->task->id, $s->task->handler, 'bad payload', $s->task->schedule, $s->task->missedRunPolicy, $s->task->graceSeconds), $s->revision, $s->nextRun, $s->paused), 'Duplicate changed task definition.'],
+                ['state', 2, static fn (ScheduleState $s) => new ScheduleState(new ScheduledTask($s->task->id, 'wrong.handler', $s->task->payload, $s->task->schedule, $s->task->missedRunPolicy, $s->task->graceSeconds), $s->revision, $s->nextRun, $s->paused), 'Duplicate changed task definition.'],
+                ['state', 2, static fn (ScheduleState $s) => new ScheduleState(new ScheduledTask($s->task->id, $s->task->handler, $s->task->payload, $s->task->schedule, MissedRunPolicy::Latest), $s->revision, $s->nextRun, $s->paused), 'Duplicate changed task definition.'],
+                ['state', 2, static fn (ScheduleState $s) => new ScheduleState(new ScheduledTask($s->task->id, $s->task->handler, $s->task->payload, $s->task->schedule, $s->task->missedRunPolicy, 4), $s->revision, $s->nextRun, $s->paused), 'Duplicate changed task definition.'],
+                ['state', 2, static fn (ScheduleState $s) => new ScheduleState(new ScheduledTask($s->task->id, $s->task->handler, $s->task->payload, new IntervalSchedule(at(1767225603), 8), $s->task->missedRunPolicy, $s->task->graceSeconds), $s->revision, $s->nextRun, $s->paused), 'Duplicate changed task definition.'],
+                ['state', 2, static fn (ScheduleState $s) => scheduleView($s, 'next'), 'Duplicate changed task definition.'],
+                ['state', 2, static fn (ScheduleState $s) => scheduleView($s, 'previous'), 'Duplicate changed task definition.'],
+                ['due', 1, $notDue, 'Definition became due too early.'],
+                ['due', 2, static fn () => [], 'Due snapshot changed.'],
+                ['due', 2, static fn (array $states) => [$cursor($states[0])], 'Due snapshot changed.'],
+                ['setPaused', 1, $flip, 'Pause failed.'],
+                ['state', 3, static fn (ScheduleState $s) => new ScheduleState($s->task, $s->revision, $s->nextRun, false), 'Paused snapshot changed.'],
+                ['due', 3, $notDue, 'Paused definition is due.'],
+                ['commit', 1, static fn () => CommitResult::Committed, 'Paused plan was accepted.'],
+                ['setPaused', 2, $flip, 'Resume failed.'],
+                ['state', 4, $revision, 'Resumed snapshot changed.'],
+                ['commit', 2, static fn () => CommitResult::Committed, 'Pre-pause plan was accepted after resume.'],
+                ['commit', 3, static fn () => CommitResult::Conflict, 'Resumed plan was not committed.'],
+                ['state', 5, $cursor, 'Committed snapshot changed.'],
+                ['replace', 1, static fn () => ReplacementResult::Missing, 'Replacement failed.'],
+                ['status', 1, static fn () => RegistrationStatus::Registered, 'Old definition remained registered.'],
+                ['state', 6, static fn (ScheduleState $s) => new ScheduleState(new ScheduledTask($s->task->id, $s->task->handler, 'corrupted', $s->task->schedule, $s->task->missedRunPolicy, $s->task->graceSeconds), $s->revision, $s->nextRun, $s->paused), 'Replacement snapshot changed.'],
+                ['commit', 4, static fn () => CommitResult::Conflict, 'Replacement plan was not committed.'],
+                ['claim', 1, $wrongHandler, 'Lifecycle changed staged occurrence.'],
+                ['claim', 2, $wrongPayload, 'Lifecycle changed staged occurrence.'],
+                ['acknowledge', 1, $flip, 'Acknowledgement failed.'],
+                ['claim', 3, $ghost, 'Lifecycle lost or invented staged work.'],
             ],
             'store: atomic batch and stale commit' => [
                 ['commit', 1, static fn () => CommitResult::Conflict, 'Batch commit failed.'],
@@ -321,5 +376,14 @@ function conformanceFaultCases(): array
             };
         }
     }
+    $cases['definition conformance accepts equivalent reconstructed schedule observations'] = static function (): void {
+        $fixture = faultFixture('core', static function (string $method, int $ordinal, mixed $result): mixed {
+            // These are observations only, not the snapshot passed to commit.
+            if ($method === 'state' && $ordinal === 1) { return scheduleView($result); }
+            if ($method === 'due' && $ordinal === 2) { return [scheduleView($result[0])]; }
+            return $result;
+        });
+        StoreConformance::coreCases(static fn (): StoreFixture => $fixture)['store: registration definition survives lifecycle transitions']();
+    };
     return $cases;
 }

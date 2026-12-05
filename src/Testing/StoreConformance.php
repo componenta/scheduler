@@ -56,6 +56,51 @@ final class StoreConformance
                 self::check($s->setPaused('01', false), 'Resume failed.');
                 self::check($s->state('01')?->revision === 2, 'Resume did not advance revision.');
             },
+            'store: registration definition survives lifecycle transitions' => static function (StoreFixture $f): void {
+                $s = $f->schedules;
+                $task = new ScheduledTask('definition:v1', 'report.run', "\0\xfforiginal", new IntervalSchedule(self::at(3), 7), MissedRunPolicy::Skip, 3);
+                $initial = new ScheduleState($task, 0, self::at(10));
+                self::check($s->register($initial), 'Registration failed.');
+                self::check(self::sameState(self::state($f, $task->id), $initial), 'Registration snapshot changed.');
+                $duplicate = new ScheduledTask($task->id, 'other.run', 'replacement', new OnceSchedule(self::at()), MissedRunPolicy::Latest);
+                self::check(!$s->register(new ScheduleState($duplicate, 0, self::at())), 'Duplicate registration changed identity.');
+                $state = self::state($f, $task->id);
+                self::check(self::sameState($state, $initial), 'Duplicate changed task definition.');
+                self::check($s->due(self::at(9), 1) === [], 'Definition became due too early.');
+                $due = $s->due(self::at(10), 1);
+                self::check(count($due) === 1 && self::sameState($due[0], $initial), 'Due snapshot changed.');
+                $planner = new Planner();
+                $f->setTime(self::at(19));
+                $beforePause = $planner->plan($state, self::at(19), 3);
+                self::check($s->setPaused($task->id, true), 'Pause failed.');
+                self::check(self::sameState(self::state($f, $task->id), new ScheduleState($task, 1, self::at(10), true)), 'Paused snapshot changed.');
+                self::check($s->due(self::at(19), 1) === [], 'Paused definition is due.');
+                self::check($s->commit($beforePause) === CommitResult::Conflict, 'Paused plan was accepted.');
+                self::check($s->setPaused($task->id, false), 'Resume failed.');
+                $resumed = self::state($f, $task->id);
+                self::check(self::sameState($resumed, new ScheduleState($task, 2, self::at(10))), 'Resumed snapshot changed.');
+                self::check($s->commit($beforePause) === CommitResult::Conflict, 'Pre-pause plan was accepted after resume.');
+                self::check($s->commit($planner->plan($resumed, self::at(19), 3)) === CommitResult::Committed, 'Resumed plan was not committed.');
+                self::check(self::sameState(self::state($f, $task->id), new ScheduleState($task, 3, self::at(24))), 'Committed snapshot changed.');
+                $replacement = new ScheduledTask('definition:v2', 'report.v2', "\0\xfereplacement", new IntervalSchedule(self::at(2), 11), MissedRunPolicy::Latest);
+                $new = new ScheduleState($replacement, 0, self::at(13));
+                self::check($s->replace($task->id, $new) === ReplacementResult::Replaced, 'Replacement failed.');
+                self::check($s->status($task->id) === RegistrationStatus::Retired, 'Old definition remained registered.');
+                $snapshot = self::state($f, $replacement->id);
+                self::check(self::sameState($snapshot, $new), 'Replacement snapshot changed.');
+                self::check($s->commit($planner->plan($snapshot, self::at(19), 3)) === CommitResult::Committed, 'Replacement plan was not committed.');
+                $expected = [new Occurrence($task, self::at(17)), new Occurrence($replacement, self::at(13))];
+                $remaining = [];
+                foreach ($expected as $run) { $remaining[$run->id] = $run; }
+                for ($i = 0; $i < 2; ++$i) {
+                    $delivery = self::claim($f);
+                    $run = $remaining[$delivery->occurrence->id] ?? null;
+                    self::check($run !== null && self::sameOccurrence($delivery->occurrence, $run), 'Lifecycle changed staged occurrence.');
+                    unset($remaining[$delivery->occurrence->id]);
+                    self::check($f->outbox->acknowledge($delivery), 'Acknowledgement failed.');
+                }
+                self::check($remaining === [] && $f->outbox->claim(10) === null, 'Lifecycle lost or invented staged work.');
+            },
             'store: atomic batch and stale commit' => static function (StoreFixture $f): void {
                 $task = new ScheduledTask('batch', 'report.run', "\0\xffpayload", new IntervalSchedule(self::at(), 1), MissedRunPolicy::CatchUp);
                 self::check($f->schedules->register(new ScheduleState($task, 0, self::at())), 'Registration failed.');
@@ -289,6 +334,24 @@ final class StoreConformance
         $plan = (new Planner())->plan(self::state($f, $id), self::at(), 1);
         self::check($f->schedules->commit($plan) === CommitResult::Committed, 'Staging failed.');
         return new Occurrence($initial->task, self::at());
+    }
+
+    /** Compare stored values and sampled recurrence behavior, not PHP object identity. */
+    private static function sameState(ScheduleState $actual, ScheduleState $expected): bool
+    {
+        $a = $actual->task;
+        $e = $expected->task;
+        if ([$a->id, $a->handler, $a->payload, $a->missedRunPolicy, $a->graceSeconds, $actual->revision, $actual->paused, $actual->nextRun?->format('U.u e')]
+            !== [$e->id, $e->handler, $e->payload, $e->missedRunPolicy, $e->graceSeconds, $expected->revision, $expected->paused, $expected->nextRun?->format('U.u e')]) {
+            return false;
+        }
+        foreach ([self::at(), self::at(9), self::at(10), self::at(16), self::at(19), self::at(24)] as $query) {
+            if ($a->schedule->nextRunAfter($query)?->format('U.u') !== $e->schedule->nextRunAfter($query)?->format('U.u')
+                || $a->schedule->previousRunAtOrBefore($query)?->format('U.u') !== $e->schedule->previousRunAtOrBefore($query)?->format('U.u')) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /** Compare transport values, not PHP object identity; binary payloads are exact. */

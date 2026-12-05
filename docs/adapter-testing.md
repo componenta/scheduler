@@ -33,6 +33,15 @@ survive acknowledgement eligibility, renewal, expiry, release, quarantine,
 redrive and failure-page reads. Acquisition attempts and deadlines are checked
 against the fixture's controlled clock; identical task IDs alone are insufficient.
 
+The definition round-trip scenario also verifies a recurring task's immutable
+metadata, missed-run policy and grace, cursor, revision, pause state, and sampled
+next/previous occurrence behavior after registration, rejected duplicate,
+pause/resume, advancement and generation replacement. Both old and new staged
+runs must survive with the correct definitions. Reconstructed objects and
+equivalent timezone representations of schedule results are accepted; the
+contract is about exact instants and recurrence behavior, not PHP class identity.
+This finite sample is not a proof of equivalence for arbitrary schedule codecs.
+
 Example with a real PSR-20 dependency and MemoryStore (substitute your own
 adapter and authoritative clock seam):
 
@@ -64,7 +73,9 @@ cases, report their names on failure, and perform adapter cleanup in the normal
 teardown. Use the same scenarios against a persistent adapter's public ports,
 not its in-memory substitute. The bundled core runner additionally tests a
 broken outbox wrapper which always acknowledges stale tokens; the portable
-lease-fencing case must fail with the expected diagnostic.
+lease-fencing case must fail with the expected diagnostic. Additional controls
+inject incorrect store responses into each portable case and check both the
+specific rejection diagnostic and that the injected response was actually read.
 
 ## What these scenarios do not prove
 
