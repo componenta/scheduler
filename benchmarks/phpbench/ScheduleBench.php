@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Componenta\Scheduler\Benchmarks;
 
-use Componenta\Scheduler\{CompositeSchedule, CronSchedule, ExcludedSchedule, ExclusionWindow, IntervalSchedule, MissedRunPolicy, Planner, ScheduleState, ScheduledTask};
+use Componenta\Scheduler\{BoundedSchedule, CompositeSchedule, CronSchedule, ExcludedSchedule, ExclusionWindow, IntervalSchedule, MissedRunPolicy, Planner, ScheduleState, ScheduledTask};
 use DateTimeImmutable;
 use DateTimeZone;
 use PhpBench\Attributes as Bench;
@@ -18,6 +18,7 @@ final class ScheduleBench
     private IntervalSchedule $interval;
     private CompositeSchedule $flatUnion;
     private CompositeSchedule $sharedUnion;
+    private CompositeSchedule $mixedUnion;
     private CronSchedule $dense;
     private CronSchedule $sparse;
     private CronSchedule $fold;
@@ -41,6 +42,11 @@ final class ScheduleBench
             $shared = new CompositeSchedule($shared, $shared);
         }
         $this->sharedUnion = $shared;
+        $mixed = new CompositeSchedule(new BoundedSchedule($this->interval), new ExcludedSchedule($this->interval));
+        for ($i = 1; $i < 12; ++$i) {
+            $mixed = new CompositeSchedule(new BoundedSchedule($mixed), new ExcludedSchedule($mixed));
+        }
+        $this->mixedUnion = $mixed;
         $this->dense = new CronSchedule('* * * * *', new DateTimeZone('UTC'));
         $this->sparse = new CronSchedule('0 12 29 FEB *');
         $this->fold = CronSchedule::daily(2, 30, new DateTimeZone('Europe/Stockholm'));
@@ -70,6 +76,14 @@ final class ScheduleBench
         if ($this->sharedUnion->nextRunAfter($this->query)?->getTimestamp() !== $this->query->getTimestamp() + 1 ||
             $this->sharedUnion->previousRunAtOrBefore($this->query) != $this->query) {
             throw new RuntimeException('Incorrect shared union result.');
+        }
+    }
+
+    public function benchMixedUnionPair(): void
+    {
+        if ($this->mixedUnion->nextRunAfter($this->query)?->getTimestamp() !== $this->query->getTimestamp() + 1 ||
+            $this->mixedUnion->previousRunAtOrBefore($this->query) != $this->query) {
+            throw new RuntimeException('Incorrect mixed union result.');
         }
     }
 

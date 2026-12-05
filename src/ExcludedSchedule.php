@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Componenta\Scheduler;
 
+use Componenta\Scheduler\Internal\CompositionSearch;
 use Componenta\Scheduler\Internal\Time;
 use DateTimeImmutable;
 use InvalidArgumentException;
@@ -40,66 +41,13 @@ final readonly class ExcludedSchedule implements ScheduleInterface
 
     public function nextRunAfter(DateTimeImmutable $after): ?DateTimeImmutable
     {
-        $cursor = Time::second($after);
-        while ($cursor < Time::MAX) {
-            // Skip a window containing the cursor without asking the inner schedule.
-            $window = $this->windowAt($cursor);
-            if ($window !== null) {
-                $cursor = $window->until->getTimestamp();
-                if ($cursor === Time::MAX) {
-                    return null;
-                }
-            }
-            $candidate = Time::next($this->schedule, $cursor);
-            if ($candidate === null) {
-                return null;
-            }
-            $window = $this->windowAt($candidate);
-            if ($window === null) {
-                return Time::at($candidate);
-            }
-            $cursor = $window->until->getTimestamp();
-        }
-        return null;
+        $result = CompositionSearch::find($this, Time::second($after), true);
+        return $result === null ? null : Time::at($result);
     }
 
     public function previousRunAtOrBefore(DateTimeImmutable $at): ?DateTimeImmutable
     {
-        $cursor = Time::second($at);
-        while ($cursor >= Time::MIN) {
-            $window = $this->windowAt($cursor);
-            if ($window !== null) {
-                $cursor = $window->from->getTimestamp() - 1;
-                if ($cursor < Time::MIN) {
-                    return null;
-                }
-            }
-            $candidate = Time::previous($this->schedule, $cursor);
-            if ($candidate === null) {
-                return null;
-            }
-            $window = $this->windowAt($candidate);
-            if ($window === null) {
-                return Time::at($candidate);
-            }
-            $cursor = $window->from->getTimestamp() - 1;
-        }
-        return null;
-    }
-
-    private function windowAt(int $second): ?ExclusionWindow
-    {
-        $low = 0;
-        $high = count($this->windows);
-        while ($low < $high) {
-            $mid = intdiv($low + $high, 2);
-            if ($this->windows[$mid]->from->getTimestamp() <= $second) {
-                $low = $mid + 1;
-            } else {
-                $high = $mid;
-            }
-        }
-        $window = $this->windows[$low - 1] ?? null;
-        return $window !== null && $second <= $window->until->getTimestamp() ? $window : null;
+        $result = CompositionSearch::find($this, Time::second($at), false);
+        return $result === null ? null : Time::at($result);
     }
 }

@@ -8,6 +8,11 @@ on:
       - 'tests/mutation-*.php'
       - 'tests/conformance*.php'
       - 'src/Testing/**'
+      - 'src/CompositeSchedule.php'
+      - 'src/BoundedSchedule.php'
+      - 'src/ExcludedSchedule.php'
+      - 'src/Internal/CompositionSearch.php'
+      - 'tests/*-graph.php'
 permissions:
   contents: read
 jobs:

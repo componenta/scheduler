@@ -94,10 +94,12 @@ whole-second precision. Queries may include fractional seconds. Registration and
 occurrence instants must be whole seconds. The supported UTC epoch is
 1970-01-01 through 9999-12-31 inclusive. `tick()` samples a PSR-20 clock once.
 
-Nested `CompositeSchedule` unions are traversed without recursion. Shared
-union nodes and identical leaf objects are evaluated at most once per lookup
-within that union graph; distinct decorators remain independent. The public
-`schedules` property preserves the original direct members.
+Nested compositions of `CompositeSchedule`, `BoundedSchedule` and
+`ExcludedSchedule` are evaluated iteratively. Within one lookup, each
+distinct (object, effective query second) pair is evaluated at most once,
+including exhausted results. The direction is fixed by the lookup. Other
+schedule implementations are opaque leaves. No results persist across calls,
+and the public composition properties preserve the original structure.
 
 Explicit date lists normalize all values to exact UTC seconds at construction.
 The readonly `instants` property is sorted and deduplicated; input count is

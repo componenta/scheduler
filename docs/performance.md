@@ -125,9 +125,9 @@ without timing thresholds. CI runs it on Linux/PHP 8.4. Use the existing
 standalone script for before/after comparisons and retained heap estimates;
 PHPBench measures isolated samples rather than replacing those scenarios.
 
-## Shared schedule union graphs
+## Shared schedule union graphs (previous implementation)
 
-Each lookup walks the reachable union graph in first encounter order, with a
+Before the mixed-graph improvement, each lookup walked the reachable union graph in first encounter order, with a
 local identity set and explicit stack. Every distinct union node is expanded
 once; every distinct opaque leaf is queried once. Traversal overhead is O(V+E)
 for V distinct objects and E direct member references of reachable union nodes,
@@ -145,3 +145,26 @@ before versus 6.718/22.819/170.083 microseconds after. These short local samples
 indicate a small overhead for some flat workloads, not a universal speedup.
 The two PHPBench union subjects permit repeatable measurements with the actual
 Composer runtime.
+
+## Mixed composition graphs
+
+The shared query engine evaluates union, bounded and exclusion nodes using
+an explicit stack of suspended steps. Its local memo is keyed by object
+identity and effective UTC query second; the lookup direction is fixed.
+Null results are memoized as well. A unary wrapper over an opaque leaf uses
+the same steps without allocating a memo. This avoids repeated evaluation
+when different branches lead to the same node and query. The work and memory
+still depend on the number of distinct node/query pairs and exclusion
+interval visits; the simple pure-union O(V+E) bound is not a bound for all
+mixed graphs. Custom leaves can perform arbitrary work of their own.
+
+On PHP 8.4.24 CLI with OPcache disabled, a depth-12 mixed graph of shared
+bounded/excluded branches over one leaf performed 4,096 leaf queries before
+and one afterward. A local warmed probe (median of three batches, five
+lookups per mixed batch) measured 41,615.193 versus 25.236 microseconds per
+next lookup. The deterministic invocation count is the primary regression
+measure. The same probe sampled simple bound/exclusion and flat unions with
+three batches of 1,000 lookups. Bound: 3.137 to 3.550 us; exclusion: 6.216 to
+6.942 us; flat unions of 2/8/64 leaves: 6.182/23.282/164.349 to
+6.715/23.803/176.615 us. These short measurements show the trade-off, not
+universal latency guarantees. A mixed union PHPBench subject is provided.

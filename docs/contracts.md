@@ -28,13 +28,17 @@ deserialization or these live authorities to untrusted input.
 
 `CompositeSchedule` is set union. It retains the original ordered list of
 1..64 direct member objects, including repeated references. Each lookup
-traverses nested union nodes iteratively and evaluates a distinct leaf object
-once, in first encounter order. Other schedule types are opaque leaves: the
-union does not flatten decorators whose own lookup can transform the query.
-Deduplication is by object identity, scoped to one union lookup, not by class,
-serialized definition or a cache across queries. The deterministic immutable
-schedule contract makes repeated identical queries redundant. Collaborator
-exceptions propagate and are not converted into exhausted schedules.
+evaluates built-in union, bounded and excluded nodes iteratively. Memoization
+uses the object identity and the effective query second, with a fixed
+direction for the entire lookup. Equal queries share results (including null);
+different effective queries do not. Distinct leaf queries execute in first
+encounter order. Custom schedule implementations remain opaque; the search
+does not inspect or share caches with their own nested calls. All memoization
+is local to a single lookup, never shared across Fibers or successive calls.
+The deterministic immutable schedule contract makes repeated identical queries
+redundant. Collaborator exceptions propagate unchanged and are not converted
+into exhausted schedules. A single unary wrapper over an opaque leaf needs
+no memoization because its effective cursor advances in one direction.
 
 `DateListSchedule` accepts 0..10,000 exact whole-second instants, measured
 before deduplication. Construction sorts and normalizes to UTC. The readonly

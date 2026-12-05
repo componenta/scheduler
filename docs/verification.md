@@ -327,3 +327,29 @@ target. No thresholds or mutator exclusions were changed.
 - Reproduced exponential repeated evaluation of shared nested union nodes: a depth-18 union with only 18 distinct composite objects and one leaf performed 262,144 identical leaf lookups. The result was correct, but the cost scaled with the expanded tree rather than the actual graph.
 - Replaced recursive union expansion with an iterative per-query traversal and object-identity deduplication. No persistent lookup cache or change to the original direct members. Non-union decorators remain opaque. Added three scenarios covering a deep shared graph, an independent finite-set union oracle including a bounded decorator, and first-encounter exception propagation. Two scenarios failed before the fix. All pass afterward, with the depth-18 probe making one leaf lookup. Added two PHPBench subjects; see `performance.md` for the measured trade-off on flat unions.
 - Local PHP 8.4.24 standalone: 165 scenarios, zero failures or runtime diagnostics. All 80 PHP source, test, script and benchmark files passed syntax checking. Composer/PHPUnit/PHPStan, coverage and full Infection results for this change require CI. No dependency, mutation exclusion or quality threshold changed.
+
+## Mixed composition graph audit
+
+- Previous commit cb7be45c067bf4f2f4a10fbfe7811b94cb746ec9 passed
+  [CI run 47526490354](https://github.com/componenta/scheduler/actions/runs/47526490354)
+  with 165 scenarios and 1118/1129 executable lines (99.0257%). The sixth
+  Infection run (against 84fd348) finished with 2049/2342 killed mutants,
+  251 escapes, 8 uncovered and 34 timeouts (MSI 87.49%). The 90% gate is
+  still unmet.
+- Reproduced repeated evaluation on the published calendar-class bytes:
+  mixed depth-12 composition made 4096 identical leaf queries. Five new
+  scenarios exercise memoization of exhausted results, distinct effective
+  cursors, 3360 finite-set next/previous query pairs, interleaved Fibers,
+  exception identity and a 5000-node unary chain. Three scenarios failed
+  before the fix. All pass with the query-local iterative engine.
+- Five hand-selected modifications to the new engine (null caching,
+  effective cursor key, bounds and direction) were detected by focused
+  fail-fast runs after adding exact boundary assertions. This is not a
+  full Infection result. Original bytes restored after each probe.
+- The current sandbox was restored from saved copies. The calendar source
+  blob IDs were compared with main, and the changed implementation and
+  five new scenarios were tested. The available local suite (152 previous
+  scenarios plus five new) passed with zero failures and diagnostics;
+  the entire current main test suite and PHPStan, Composer and new
+  coverage/mutation results require CI. The quality targets and mutation
+  configuration have not been weakened.

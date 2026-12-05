@@ -46,7 +46,7 @@ an Infection MSI measurement.
 The normal CI matrix collects coverage on Linux/PHP 8.4 only. Mutation testing
 runs on changes to its own configuration/workflow, mutation-focused tests
 (`tests/mutation-*.php`), conformance tests or the portable conformance
-helpers, or by `workflow_dispatch` from the Actions tab. The job has a 90-minute upper time budget; cancellation,
+helpers, changes to the composition engine or graph tests, or by `workflow_dispatch` from the Actions tab. The job has a 90-minute upper time budget; cancellation,
 missing artifacts and incomplete execution are not valid quality evidence.
 The workflow avoids scheduling a full mutation run on every ordinary commit.
 
