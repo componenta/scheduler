@@ -353,3 +353,32 @@ target. No thresholds or mutator exclusions were changed.
   the entire current main test suite and PHPStan, Composer and new
   coverage/mutation results require CI. The quality targets and mutation
   configuration have not been weakened.
+
+## Composition resource budget audit
+
+- Commit `0ca099ae51a6e4c4c6dbfbea6ea04203eaee2bb8` passed
+  [CI run 47553845931](https://github.com/componenta/scheduler/actions/runs/47553845931):
+  170 PHPUnit scenarios, three platform jobs, PHPStan max, PHPBench and
+  1131/1142 executable lines (99.0368%). Its
+  [Infection run 47553845925](https://github.com/componenta/scheduler/actions/runs/47553845925)
+  produced 2397 mutations, of which 2089 were killed, 257 escaped, 8 were
+  uncovered and 39 timed out. MSI 87.32%; the 90% gate is not met.
+- Reproduced exhaustion of PHP's 48 MiB memory limit in a relatively small
+  shared composition with many distinct effective query seconds. Added a
+  fixed 65,536-node-request and 8,192-active-composition-level budget, with
+  explicit SearchLimitException on exhaustion. The single-wrapper fast
+  path remains intrinsically bounded. No partial result or shared state.
+  The same memory-limited probe now terminates with the exception.
+- Added three scenarios before implementation: exact request boundary
+  including memo hits and reset across calls, exact depth boundary in
+  both directions, and registration/planning failure without state or
+  outbox mutation followed by successful recovery. All three failed
+  before the fix and pass afterward. Six selected guard mutations
+  (one-off bounds and removed guards) were detected without timeouts.
+- Reconstructed the local sandbox from saved copies; the original
+  composition source and prior mixed-graph tests were verified against
+  the published blob IDs. Local PHP 8.4.24: 160 available scenarios,
+  including all five previous mixed-graph scenarios and three new ones,
+  zero failures/diagnostics; 81 available PHP files linted. The entire
+  current suite, Composer, PHPStan, coverage and full Infection require
+  CI on this commit. No mutation exclusions or lowered thresholds.

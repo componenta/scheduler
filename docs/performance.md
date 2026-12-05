@@ -168,3 +168,17 @@ three batches of 1,000 lookups. Bound: 3.137 to 3.550 us; exclusion: 6.216 to
 6.942 us; flat unions of 2/8/64 leaves: 6.182/23.282/164.349 to
 6.715/23.803/176.615 us. These short measurements show the trade-off, not
 universal latency guarantees. A mixed union PHPBench subject is provided.
+
+## Mixed graph traversal budgets
+
+Query-local memoization does not bound the number of distinct effective
+query seconds. A local PHP 8.4.24 probe constructed a shared chain of 2,000
+unary wrappers, 1,600 branches with different lower bounds, and a shallow
+union tree. Before the guard, a next lookup exhausted a 48 MiB PHP memory
+limit. With the new fixed 65,536-request and 8,192-active-level budgets,
+the same lookup raised `SearchLimitException` in 35.662 ms, with a reported
+10 MiB peak allocated memory. A smaller 500-wrapper/100-branch probe
+completed with the correct result. These are local measurements, not hard
+byte or latency guarantees. The new limits cap traversal and memo entries
+without changing successful lookup semantics below the limits. They do
+not limit leaf-specific searches or the construction of the input graph.

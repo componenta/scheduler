@@ -7,6 +7,7 @@ namespace Componenta\Scheduler\Internal;
 use Componenta\Scheduler\BoundedSchedule;
 use Componenta\Scheduler\CompositeSchedule;
 use Componenta\Scheduler\ExcludedSchedule;
+use Componenta\Scheduler\Exception\SearchLimitException;
 use Componenta\Scheduler\ExclusionWindow;
 use Componenta\Scheduler\ScheduleInterface;
 use Generator;
@@ -21,12 +22,19 @@ use Generator;
  */
 final class CompositionSearch
 {
+    // Bound the search's own work and memory. Opaque leaves retain their own
+    // resource contracts; these limits are not elapsed-time or byte budgets.
+    private const MAX_REQUESTS = 65_536;
+    private const MAX_DEPTH = 8_192;
+
     public static function find(ScheduleInterface $root, int $second, bool $forward): ?int
     {
         if (($root instanceof BoundedSchedule || $root instanceof ExcludedSchedule) &&
             !($root->schedule instanceof CompositeSchedule || $root->schedule instanceof BoundedSchedule || $root->schedule instanceof ExcludedSchedule)) {
             // A single unary wrapper has no shared branches. Its effective
             // cursor moves strictly in one direction, so a cache is redundant.
+            // A single exclusion has at most 10,000 normalized windows and
+            // visits at most one more leaf than that, below MAX_REQUESTS.
             $steps = self::steps($root, $second, $forward);
             while ($steps->valid()) {
                 [$leaf, $query] = $steps->current();
@@ -41,11 +49,19 @@ final class CompositionSearch
         /** @var list<array{int, int, Steps}> $stack */
         $stack = [];
         $node = $root;
+        $requests = 0;
         while (true) {
+            // Count memo hits too: repeated edges still consume traversal work.
+            if (++$requests > self::MAX_REQUESTS) {
+                throw new SearchLimitException('Composition lookup exceeded its node request budget.');
+            }
             $id = spl_object_id($node);
             if (isset($memo[$id]) && array_key_exists($second, $memo[$id])) {
                 $result = $memo[$id][$second];
             } elseif ($node instanceof CompositeSchedule || $node instanceof BoundedSchedule || $node instanceof ExcludedSchedule) {
+                if (count($stack) >= self::MAX_DEPTH) {
+                    throw new SearchLimitException('Composition lookup exceeded its active depth budget.');
+                }
                 $steps = self::steps($node, $second, $forward);
                 if ($steps->valid()) {
                     $stack[] = [$id, $second, $steps];

@@ -40,6 +40,22 @@ redundant. Collaborator exceptions propagate unchanged and are not converted
 into exhausted schedules. A single unary wrapper over an opaque leaf needs
 no memoization because its effective cursor advances in one direction.
 
+The built-in composition engine has a fixed budget of 65,536 node requests
+per lookup, including the root and memo hits, and allows expansion at at
+most 8,192 active composition levels. An additional request or a new
+composition expansion beyond these bounds throws `SearchLimitException`
+before evaluating that node. The exact limits are permitted. A memo hit
+does not expand a new frame. The single-wrapper fast path is bounded by the
+normalized exclusion count (at most 10,000 intervals plus one leaf query)
+or a single bounded lookup, so it remains below both budgets. All counters
+and cached results are query-local; a failed lookup yields no partial
+result. Registration or planning propagates the exception without
+committing that schedule. Earlier successful commits in the same tick are
+unaffected. These budgets bound engine traversal and memo entries, not the
+size of supplied objects, elapsed time, memory bytes, object destruction,
+or work performed inside opaque leaf implementations. A valid but very
+large graph can now fail explicitly instead of exhausting process resources.
+
 `DateListSchedule` accepts 0..10,000 exact whole-second instants, measured
 before deduplication. Construction sorts and normalizes to UTC. The readonly
 `instants` property exposes a list of native immutable dates; equal absolute

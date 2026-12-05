@@ -101,6 +101,13 @@ including exhausted results. The direction is fixed by the lookup. Other
 schedule implementations are opaque leaves. No results persist across calls,
 and the public composition properties preserve the original structure.
 
+To bound traversal resource consumption, a composition lookup accepts at
+most 65,536 node requests (including the root and memo hits) and at most
+8,192 active built-in composition levels. An attempt to expand beyond either
+budget throws `SearchLimitException`, not an exhausted result. These are
+fixed per-lookup limits, not wall-clock, process-wide memory or custom leaf
+execution limits. Split excessive graphs or reduce their complexity.
+
 Explicit date lists normalize all values to exact UTC seconds at construction.
 The readonly `instants` property is sorted and deduplicated; input count is
 limited before deduplication. Next/previous queries use binary search. Empty
