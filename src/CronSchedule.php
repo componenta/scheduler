@@ -64,11 +64,14 @@ final readonly class CronSchedule implements ScheduleInterface
         /** @var non-empty-list<int> $times */
         $this->times = $times;
         if ($this->daysOfMonth->wildcard || $this->daysOfWeek->wildcard) {
-            // Every allowed weekday occurs for a given valid month/day over a Gregorian cycle.
+            // Year 2000 is Gregorian leap: a month/day valid in any year
+            // is valid then, and every weekday occurs over a 400-year cycle.
             $possible = false;
             foreach ($this->months->values as $month) {
-                $last = [1=>31,2=>29,3=>31,4=>30,5=>31,6=>30,7=>31,8=>31,9=>30,10=>31,11=>30,12=>31][$month];
-                if ($this->daysOfMonth->values[0] <= $last) { $possible = true; break; }
+                if (checkdate($month, $this->daysOfMonth->values[0], 2000)) {
+                    $possible = true;
+                    break;
+                }
             }
             if (!$possible) {
                 throw new InvalidScheduleException('Cron expression has no possible calendar date.');

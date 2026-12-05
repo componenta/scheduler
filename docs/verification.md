@@ -277,3 +277,10 @@ target. No thresholds or mutator exclusions were changed.
   All 76 source, test, script and benchmark PHP files passed lint. Composer,
   PHPUnit, PCOV and Infection remain unavailable locally. A new complete
   CI run is required for current coverage, static analysis and MSI.
+
+## Independent calendar round-trip audit
+
+- The preceding `f471119` commit passed [CI run 47511363119](https://github.com/componenta/scheduler/actions/runs/47511363119): 137 PHPUnit scenarios, PHPStan max on Linux PHP 8.4/8.5 and Windows PHP 8.4, PHPBench smoke, and 990/1005 covered executable lines (98.5075%). Its second full Infection run was still in progress at the time of this audit.
+- Added a second, independent calendar oracle: it enumerates local minute labels and tests every possible nearby offset by actual timezone conversion, rather than copying the production segment-clipping and subtraction algorithm. It samples one actual offset change per named zone with a change in 1970–2050, plus representatives of distinct signed changes and historical fractional-minute offsets. The local tzdb supplied 311 transitions and 22,392 next/previous query pairs under all eight gap/fold policy combinations, with no mismatches. The exact sample count depends on tzdb; the test derives its inputs from the installed database.
+- The oracle passed before and after replacing the handwritten month-length table with PHP's native Gregorian `checkdate()` using a known leap year. A day exists in a given month in some Gregorian year if and only if it exists in the same month of 2000. All supported cron day predicates and the existing 400-year acceptance checks retain their behavior. The change removes a redundant manually maintained calendar table; no mutation exclusions were introduced.
+- Local PHP 8.4.24: 138 scenarios, zero failures or runtime diagnostics; 77 PHP files passed lint. No new full Infection result or coverage percentage is claimed for this change until its own CI finishes.
