@@ -42,6 +42,18 @@ equivalent timezone representations of schedule results are accepted; the
 contract is about exact instants and recurrence behavior, not PHP class identity.
 This finite sample is not a proof of equivalence for arbitrary schedule codecs.
 
+The ownership scenario claims two distinct occurrences and verifies that
+combining one occurrence ID with the other acquisition token cannot renew,
+release or acknowledge either item. A current token is still valid when its
+caller snapshot contains an obsolete deadline, altered attempt number or
+altered occurrence content. Renewal returns the stored values; an invented
+future deadline cannot revive an expired acquisition. The bounded profile
+checks the same isolation for failure generation IDs, and redrive must restore
+the stored occurrence rather than caller-supplied content. Capacity profiles
+compare the entire recovered occurrence and check for additional unexpected
+work. These are sequential conformance checks, not authorization or
+cross-process isolation proofs.
+
 Example with a real PSR-20 dependency and MemoryStore (substitute your own
 adapter and authoritative clock seam):
 

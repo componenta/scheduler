@@ -7,6 +7,7 @@ namespace Componenta\Scheduler\Testing;
 use Closure;
 use Componenta\Scheduler\CommitResult;
 use Componenta\Scheduler\Delivery;
+use Componenta\Scheduler\FailedOccurrence;
 use Componenta\Scheduler\IntervalSchedule;
 use Componenta\Scheduler\MissedRunPolicy;
 use Componenta\Scheduler\Occurrence;
@@ -176,6 +177,40 @@ final class StoreConformance
                 self::check($b->attempt === 2 && self::sameOccurrence($b->occurrence, $expected) && $b->token !== $a->token && $b->leaseUntil == self::at(22, 500000), 'Released occurrence was not recovered.');
                 self::check($f->outbox->acknowledge($b), 'Recovery acknowledgement failed.');
             },
+            'store: lease ownership is scoped to the occurrence and actual deadline' => static function (StoreFixture $f): void {
+                $left = self::stage($f, 'lease-a');
+                $right = self::stage($f, 'lease-b');
+                $a = self::claim($f, 10);
+                $b = self::claim($f, 10);
+                $expected = [$left->id => $left, $right->id => $right];
+                foreach ([$a, $b] as $delivery) {
+                    $run = $expected[$delivery->occurrence->id] ?? null;
+                    self::check($run !== null && self::sameOccurrence($delivery->occurrence, $run), 'Wrong acquired occurrence.');
+                    unset($expected[$delivery->occurrence->id]);
+                    self::check($delivery->attempt === 1 && $delivery->leaseUntil == self::at(10), 'Wrong acquisition deadline or attempt.');
+                }
+                self::check($expected === [] && $a->token !== $b->token, 'Acquisitions must have distinct identities.');
+                $cross = new Delivery($a->occurrence, $b->token, $b->leaseUntil, $b->attempt);
+                self::check($f->outbox->renew($cross, 20) === null, 'Foreign token renewed a different occurrence.');
+                self::check(!$f->outbox->release($cross), 'Foreign token released a different occurrence.');
+                self::check(!$f->outbox->acknowledge($cross), 'Foreign token acknowledged a different occurrence.');
+                self::check($f->outbox->claim(10) === null, 'Rejected cross-occurrence settlement changed availability.');
+                // The caller's snapshot is evidence of acquisition, not the authority
+                // for its current deadline, attempt count, or stored occurrence.
+                $altered = new Occurrence(new ScheduledTask($a->occurrence->taskId, 'altered.run', 'altered', new OnceSchedule($a->occurrence->scheduledAt)), $a->occurrence->scheduledAt);
+                $view = new Delivery($altered, $a->token, self::at(), 99);
+                $renewed = $f->outbox->renew($view, 20);
+                self::check($renewed !== null && $renewed->token === $a->token && $renewed->attempt === 1
+                    && $renewed->leaseUntil == self::at(20) && self::sameOccurrence($renewed->occurrence, $a->occurrence), 'Renewal trusted caller snapshot metadata.');
+                $f->setTime(self::at(10));
+                $future = new Delivery($b->occurrence, $b->token, self::at(100), $b->attempt);
+                self::check($f->outbox->renew($future, 20) === null && !$f->outbox->release($future) && !$f->outbox->acknowledge($future), 'Caller deadline extended an expired claim.');
+                $again = self::claim($f, 10);
+                self::check(self::sameOccurrence($again->occurrence, $b->occurrence) && $again->attempt === 2
+                    && $again->token !== $b->token && $again->leaseUntil == self::at(20), 'Rejected settlement changed redelivery.');
+                self::check($f->outbox->acknowledge($again) && $f->outbox->acknowledge($a), 'Legitimate acquisition lost ownership.');
+                self::check($f->outbox->claim(10) === null, 'Settled occurrences remained available.');
+            },
             'store: invalid lease arguments do not settle an occurrence' => static function (StoreFixture $f): void {
                 self::stage($f, 'invalid');
                 self::reject(static fn () => $f->outbox->claim(0));
@@ -183,6 +218,7 @@ final class StoreConformance
                 $delivery = self::claim($f);
                 self::check($delivery->attempt === 1, 'Invalid claim consumed an attempt.');
                 self::reject(static fn () => $f->outbox->renew($delivery, 0));
+                self::reject(static fn () => $f->outbox->renew($delivery, 604801));
                 self::reject(static fn () => $f->outbox->release($delivery, -1));
                 self::reject(static fn () => $f->outbox->release($delivery, 604801));
                 self::check($f->outbox->claim(10) === null && $f->outbox->acknowledge($delivery), 'Rejected settlement altered live ownership.');
@@ -211,7 +247,9 @@ final class StoreConformance
                 self::check($f->outbox->claim(5) === null, 'Exceeded attempt budget.');
                 $old = $admin->failure($a->occurrence->id) ?? throw new RuntimeException('Exhausted occurrence was lost.');
                 self::check($old->attempts === 2 && self::sameOccurrence($old->occurrence, $expected) && $old->failedAt == self::at(5), 'Failure snapshot changed identity, time or attempts.');
-                self::check($admin->redrive($old) && !$admin->redrive($old), 'Redrive did not fence the failure generation.');
+                $altered = new Occurrence(new ScheduledTask($old->occurrence->taskId, 'altered.run', 'altered', new OnceSchedule($old->occurrence->scheduledAt)), $old->occurrence->scheduledAt);
+                $view = new FailedOccurrence($altered, $old->failureId, 99, self::at());
+                self::check($admin->redrive($view) && !$admin->redrive($old), 'Redrive did not fence the failure generation.');
                 $c = self::claim($f, 5);
                 self::check($c->attempt === 1 && self::sameOccurrence($c->occurrence, $expected) && $c->token !== $b->token && $c->leaseUntil == self::at(10), 'Redrive did not reset the acquisition cycle.');
                 self::check($f->outbox->release($c), 'Release failed.');
@@ -242,6 +280,13 @@ final class StoreConformance
                 self::check(count($next) === 1 && strcmp($a->occurrence->id, $b->occurrence->id) < 0, 'Failure page order/cursor is wrong.');
                 self::check(self::sameOccurrence($b->occurrence, $secondRun) && $b->attempts === 2 && $b->failedAt == self::at(), 'Next failure snapshot changed.');
                 self::check($admin->failures($b->occurrence->id, 1) === [], 'Unexpected trailing failure.');
+                self::check($a->failureId !== $b->failureId, 'Distinct failures share an identity.');
+                $cross = new FailedOccurrence($a->occurrence, $b->failureId, $b->attempts, $b->failedAt);
+                self::check(!$admin->redrive($cross), 'Foreign failure identity redrove a different occurrence.');
+                self::check(!$admin->discard($cross), 'Foreign failure identity discarded a different occurrence.');
+                self::check($admin->failure($a->occurrence->id)?->failureId === $a->failureId
+                    && $admin->failure($b->occurrence->id)?->failureId === $b->failureId, 'Cross-occurrence recovery changed stored failures.');
+                self::check($f->outbox->claim(10) === null, 'Cross-occurrence recovery staged work.');
                 foreach ([$a, $b] as $failure) {
                     self::check($admin->discard($failure), 'Discard failed.');
                 }
@@ -270,22 +315,24 @@ final class StoreConformance
                 self::check($state->revision === 0 && $state->nextRun == self::at() && $f->outbox->claim(10) === null, 'Rejected batch partially committed.');
                 self::check($f->schedules->commit($planner->plan($state, self::at(1), 1)) === CommitResult::Committed, 'Smaller batch did not recover.');
                 $d = self::claim($f);
-                self::check($d->occurrence->scheduledAt == self::at() && $f->outbox->acknowledge($d), 'Wrong occurrence after recovery.');
+                self::check(self::sameOccurrence($d->occurrence, new Occurrence($task, self::at())) && $f->outbox->acknowledge($d), 'Wrong occurrence after recovery.');
+                self::check($f->outbox->claim(10) === null, 'Recovery left additional occurrences.');
             },
             'store: capacity rejection is atomic' => static function (StoreFixture $f): void {
                 $s = $f->schedules;
-                self::stage($f, 'first');
-                self::check($s->register(self::initial('second')), 'Registration failed.');
+                $first = self::stage($f, 'first');
+                $second = self::initial('second');
+                self::check($s->register($second), 'Registration failed.');
                 $plan = (new Planner())->plan(self::state($f, 'second'), self::at(), 1);
                 self::check($s->commit($plan) === CommitResult::Capacity, 'Full outbox accepted another occurrence.');
                 self::check(self::state($f, 'second')->revision === 0 && self::state($f, 'second')->nextRun == self::at(), 'Capacity rejection advanced cursor.');
                 $a = self::claim($f);
-                self::check($a->occurrence->taskId === 'first' && $f->outbox->acknowledge($a), 'Rejected commit changed existing work.');
+                self::check(self::sameOccurrence($a->occurrence, $first) && $f->outbox->acknowledge($a), 'Rejected commit changed existing work.');
                 self::check($s->commit($plan) === CommitResult::Committed, 'Capacity was not recoverable.');
                 self::check($s->retire('first') === RetirementResult::Retired && $s->retire('second') === RetirementResult::Capacity, 'Tombstone capacity is not enforced.');
                 self::check($s->status('second') === RegistrationStatus::Registered && $s->replace('second', self::initial('third')) === ReplacementResult::Capacity && $s->status('third') === RegistrationStatus::Unknown, 'Rejected replacement changed lifecycle state.');
                 $b = self::claim($f);
-                self::check($b->occurrence->taskId === 'second' && $f->outbox->acknowledge($b), 'Lifecycle rejection changed staged work.');
+                self::check(self::sameOccurrence($b->occurrence, new Occurrence($second->task, self::at())) && $f->outbox->acknowledge($b), 'Lifecycle rejection changed staged work.');
             },
         ]);
     }
