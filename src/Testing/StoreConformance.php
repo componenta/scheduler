@@ -84,7 +84,7 @@ final class StoreConformance
             'store: lifecycle invalidates plans but retains staged work' => static function (StoreFixture $f): void {
                 $s = $f->schedules;
                 self::stage($f, 'old');
-                self::check($s->state('old')?->nextRun === null, 'One-shot is not exhausted.');
+                self::check(self::state($f, 'old')->nextRun === null, 'One-shot is not exhausted.');
                 self::check($s->status('missing') === RegistrationStatus::Unknown, 'Unknown status is wrong.');
                 self::check($s->replace('old', self::initial('new')) === ReplacementResult::Replaced, 'Replacement failed.');
                 self::check($s->status('old') === RegistrationStatus::Retired && $s->state('old') === null, 'Old generation still registered.');

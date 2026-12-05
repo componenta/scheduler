@@ -245,3 +245,35 @@ The local environment lacks Composer, DOM and coverage drivers. The gate and
 its fixture script were linted; missing-report and invalid-argument failures
 were observed. The complete fixture run, Composer resolution, measured coverage
 and Infection MSI require the new CI results. No percentage is asserted here.
+
+## First complete coverage and mutation results
+
+For `ca134427dcaa2f0e511a1acbc76becab334af4b0`,
+[CI run 47447760391](https://github.com/componenta/scheduler/actions/runs/47447760391)
+passed all three platform jobs, including the executable-line coverage gate:
+983/1,005 statements (97.8109%). The first full Infection run
+[47447760337](https://github.com/componenta/scheduler/actions/runs/47447760337)
+generated 2,014 mutants; 1,539 were killed by the tests, 19 were uncovered,
+and 426 covered mutants escaped. The overall MSI was 76.42%, below the 90%
+target. No thresholds or mutator exclusions were changed.
+
+## Mutation-guided contract tests
+
+- Added 11 boundary scenarios covering all Gregorian month lengths, cron
+  grammar and search-window endpoints, fixed sub-minute offsets and epoch
+  limits, composition properties, exact store capacities and tick defaults,
+  lease and retry boundaries, task-scoped exclusion, and index updates.
+- Added ten fault-injection scenarios, one for each portable storage case,
+  with 115 deliberately corrupted adapter responses. These controls check
+  the expected specific diagnostic and verify that the injected response
+  was reached, not merely that the scenario threw some exception.
+- Reproduced a conformance defect: a missing schedule snapshot after staging
+  a one-shot could be accepted as an exhausted existing registration. The
+  negative control failed before the correction and passed afterward.
+- Replayed 107 selected mutations from the preceding Infection report
+  individually with the new focused tests. All were detected; none timed
+  out. This is a targeted local witness, not a recalculated full MSI.
+- PHP 8.4.24 standalone: 137 scenarios passed, zero failures or diagnostics.
+  All 76 source, test, script and benchmark PHP files passed lint. Composer,
+  PHPUnit, PCOV and Infection remain unavailable locally. A new complete
+  CI run is required for current coverage, static analysis and MSI.

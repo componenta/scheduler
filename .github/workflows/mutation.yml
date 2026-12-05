@@ -5,6 +5,9 @@ on:
     paths:
       - '.github/workflows/mutation.yml'
       - 'infection.json5.dist'
+      - 'tests/mutation-*.php'
+      - 'tests/conformance*.php'
+      - 'src/Testing/**'
 permissions:
   contents: read
 jobs:
