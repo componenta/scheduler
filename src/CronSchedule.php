@@ -19,7 +19,7 @@ final readonly class CronSchedule implements ScheduleInterface
     // representation of a local time lies within two days of the candidate.
     private const OFFSET_BOUND = 86400;
     private const CONTEXT = 2 * self::OFFSET_BOUND + 1;
-    private const HORIZON = 146097 * 86400; // one Gregorian 400-year cycle
+    public const DEFAULT_SEARCH_DAYS = 146097; // one Gregorian 400-year cycle
     private const MONTHS = ['JAN'=>1,'FEB'=>2,'MAR'=>3,'APR'=>4,'MAY'=>5,'JUN'=>6,'JUL'=>7,'AUG'=>8,'SEP'=>9,'OCT'=>10,'NOV'=>11,'DEC'=>12];
     private const DAYS = ['SUN'=>0,'MON'=>1,'TUE'=>2,'WED'=>3,'THU'=>4,'FRI'=>5,'SAT'=>6];
     private const MACROS = ['@yearly'=>'0 0 1 1 *','@annually'=>'0 0 1 1 *','@monthly'=>'0 0 1 * *','@weekly'=>'0 0 * * 0','@daily'=>'0 0 * * *','@midnight'=>'0 0 * * *','@hourly'=>'0 * * * *'];
@@ -37,7 +37,11 @@ final readonly class CronSchedule implements ScheduleInterface
         DateTimeZone $timezone = new DateTimeZone('UTC'),
         public CronGapPolicy $gapPolicy = CronGapPolicy::Skip,
         public CronFoldPolicy $foldPolicy = CronFoldPolicy::Both,
+        public ?int $maxSearchDays = self::DEFAULT_SEARCH_DAYS,
     ) {
+        if ($maxSearchDays !== null && $maxSearchDays < 1) {
+            throw new InvalidScheduleException('Cron search horizon must be positive or null.');
+        }
         if (strlen($expression) > 1024) {
             throw new InvalidScheduleException('Cron expression exceeds 1024 bytes.');
         }
@@ -85,8 +89,9 @@ final readonly class CronSchedule implements ScheduleInterface
         DateTimeZone $timezone = new DateTimeZone('UTC'),
         CronGapPolicy $gapPolicy = CronGapPolicy::Skip,
         CronFoldPolicy $foldPolicy = CronFoldPolicy::Both,
+        ?int $maxSearchDays = self::DEFAULT_SEARCH_DAYS,
     ): self {
-        return new self("$minute $hour * * *", $timezone, $gapPolicy, $foldPolicy);
+        return new self("$minute $hour * * *", $timezone, $gapPolicy, $foldPolicy, $maxSearchDays);
     }
 
     public static function weekly(
@@ -96,8 +101,9 @@ final readonly class CronSchedule implements ScheduleInterface
         DateTimeZone $timezone = new DateTimeZone('UTC'),
         CronGapPolicy $gapPolicy = CronGapPolicy::Skip,
         CronFoldPolicy $foldPolicy = CronFoldPolicy::Both,
+        ?int $maxSearchDays = self::DEFAULT_SEARCH_DAYS,
     ): self {
-        return new self("$minute $hour * * $dayOfWeek", $timezone, $gapPolicy, $foldPolicy);
+        return new self("$minute $hour * * $dayOfWeek", $timezone, $gapPolicy, $foldPolicy, $maxSearchDays);
     }
 
     public static function monthly(
@@ -107,8 +113,9 @@ final readonly class CronSchedule implements ScheduleInterface
         DateTimeZone $timezone = new DateTimeZone('UTC'),
         CronGapPolicy $gapPolicy = CronGapPolicy::Skip,
         CronFoldPolicy $foldPolicy = CronFoldPolicy::Both,
+        ?int $maxSearchDays = self::DEFAULT_SEARCH_DAYS,
     ): self {
-        return new self("$minute $hour $dayOfMonth * *", $timezone, $gapPolicy, $foldPolicy);
+        return new self("$minute $hour $dayOfMonth * *", $timezone, $gapPolicy, $foldPolicy, $maxSearchDays);
     }
 
     public function nextRunAfter(DateTimeImmutable $after): ?DateTimeImmutable
@@ -124,7 +131,13 @@ final readonly class CronSchedule implements ScheduleInterface
 
     private function search(int $start, bool $forward): ?DateTimeImmutable
     {
-        $boundary = $forward ? min(Time::MAX, $start + self::HORIZON) : max(Time::MIN, $start - self::HORIZON);
+        $remaining = $forward ? Time::MAX - $start : $start - Time::MIN;
+        // Clamp before multiplication; an explicit huge horizon is equivalent
+        // to searching through the remaining supported time domain.
+        $distance = $this->maxSearchDays === null || $this->maxSearchDays > intdiv($remaining, 86400)
+            ? $remaining
+            : $this->maxSearchDays * 86400;
+        $boundary = $forward ? $start + $distance : $start - $distance;
         $cursor = $start;
         $window = self::WINDOW;
         while ($forward ? $cursor <= $boundary : $cursor >= $boundary) {
@@ -140,7 +153,7 @@ final readonly class CronSchedule implements ScheduleInterface
         if ($boundary === ($forward ? Time::MAX : Time::MIN)) {
             return null;
         }
-        throw new SearchLimitException('No cron occurrence found within one 400-year calendar cycle.');
+        throw new SearchLimitException('No cron occurrence found within the configured search horizon.');
     }
 
     /** Search chronological constant-offset segments, not ambiguous local DateTime parsing. */

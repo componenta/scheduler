@@ -132,8 +132,14 @@ named zones between 1970 and 2400 ranged from -43200 to 50400 seconds). A custom
 or modified timezone database with offsets outside that range is not supported
 by the nondefault policy path. The default search path remains unchanged.
 Absolute results are still restricted to the existing supported epoch; nearby
-context outside it is used only to resolve wall-label ambiguity. The 400-year
-query search horizon and explicit exhaustion behavior remain unchanged.
+context outside it is used only to resolve wall-label ambiguity. The query search horizon defaults to 146,097 elapsed days (400 Gregorian
+years). CronSchedule and its factories accept a positive maxSearchDays or
+null to search through the remaining epoch. Each horizon is inclusive,
+measured from the first candidate UTC second in the chosen direction, and
+clipped before multiplication to the supported epoch. A limited search
+without a result throws SearchLimitException; a proven exhausted epoch
+returns null. Composition budgets do not override the independent cron
+horizon.
 
 ## Registration
 

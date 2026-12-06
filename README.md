@@ -172,8 +172,13 @@ always intersect. By default missing local times are skipped and repeated local
 times yield both distinct UTC instants. Monthly day 31 skips shorter months. No shell
 commands, seconds field, wrapping ranges, `L`, `W`, `#`, `?`, `@reboot`, or
 randomized fields. A step is 1..99 and applies only to `*` or an ascending
-range. Expressions are capped at 1024 bytes. Queries search at most one Gregorian
-400-year cycle; if the search cannot prove exhaustion and finds no occurrence,
+range. Expressions are capped at 1024 bytes. Queries default to a horizon of 146,097 elapsed days (one Gregorian
+400-year cycle). The constructor and daily/weekly/monthly factories accept
+`maxSearchDays: ...` (positive integer, or null to search through the
+remaining supported epoch). The inclusive search boundary is measured from
+the first candidate UTC second and clipped to the supported time range.
+The horizon is checked before multiplication to prevent overflow. If the
+search cannot prove exhaustion and finds no occurrence,
 `SearchLimitException` is thrown instead of falsely returning `null`.
 
 ### Calendar offset transitions

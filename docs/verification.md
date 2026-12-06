@@ -475,3 +475,14 @@ target. No thresholds or mutator exclusions were changed.
 - Local PHP 8.4.24: 173 available scenarios passed without diagnostics;
   source, tests, scripts and benchmark syntax checks passed. The full
   current 197-case suite requires CI.
+
+## Configurable cron search horizon
+
+- Three focused scenarios cover inclusive forward/backward boundaries,
+  factory forwarding, actual exhaustion versus a bounded search failure,
+  unbounded search across more than 400 years and huge horizon arithmetic.
+  All three failed before implementation and pass afterward.
+- Local PHP 8.4.24: 176 available scenarios, zero failures or runtime
+  diagnostics; syntax checks passed. The full current 200-case suite
+  requires CI. The previous default 400-year horizon remains unchanged;
+  disabling the policy cap does not extend the supported epoch.
