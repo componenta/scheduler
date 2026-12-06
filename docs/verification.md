@@ -419,3 +419,20 @@ target. No thresholds or mutator exclusions were changed.
   checkout, Composer, PHPStan, coverage and full Infection are CI gates.
   No runtime code, dependency, mutation exclusion or quality threshold
   was changed in this iteration.
+
+## Planning failure isolation
+
+- Added seven focused scenarios covering default exception identity, continuing
+  after planning failure, conditional pause and subsequent progress, foreign
+  and stale snapshots, a real Fiber race, counter exhaustion during recovery,
+  and an uncertain commit response. The initial focused run passed the old
+  default behavior and failed the five new capability scenarios; after
+  implementation and the additional double-failure scenario, all seven pass.
+- Local PHP 8.4.24: 159 available scenarios (152 recovered plus seven new),
+  zero failures or runtime diagnostics; source and test PHP lint passed.
+  The local checkout does not contain every latest test; the full current
+  183-scenario suite, Composer, PHPStan and coverage are CI gates.
+- No existing storage port is extended with a required new method. The
+  conditional pause capability is opt-in. The default remains fail-fast;
+  a separate durable quarantine status is intentionally not simulated by
+  pause. No mutation exclusions or lowered thresholds.

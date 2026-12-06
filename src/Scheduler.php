@@ -4,17 +4,35 @@ declare(strict_types=1);
 
 namespace Componenta\Scheduler;
 
+use Componenta\Scheduler\Exception\PlanningRecoveryException;
 use Componenta\Scheduler\Exception\ScheduleContractException;
 use Componenta\Scheduler\Internal\Time;
 use DateTimeImmutable;
 use InvalidArgumentException;
 use Psr\Clock\ClockInterface;
+use Throwable;
 
 final readonly class Scheduler
 {
     public const MAX_SCHEDULES_PER_TICK = 1000;
 
-    public function __construct(private ScheduleStoreInterface $store, private ClockInterface $clock, private Planner $planner = new Planner()) {}
+    private ?ConditionalPauseStoreInterface $pauseStore;
+
+    public function __construct(
+        private ScheduleStoreInterface $store,
+        private ClockInterface $clock,
+        private Planner $planner = new Planner(),
+        private PlanningFailurePolicy $failurePolicy = PlanningFailurePolicy::FailFast,
+    ) {
+        if ($failurePolicy === PlanningFailurePolicy::PauseFailed) {
+            if (!$store instanceof ConditionalPauseStoreInterface) {
+                throw new InvalidArgumentException('PauseFailed requires a conditional pause store.');
+            }
+            $this->pauseStore = $store;
+        } else {
+            $this->pauseStore = null;
+        }
+    }
 
     /** The first occurrence at or after startAt is eligible. */
     public function register(ScheduledTask $task, DateTimeImmutable $startAt): bool
@@ -83,14 +101,28 @@ final readonly class Scheduler
             $previous = $state;
         }
         $advanced = $staged = $conflicts = $blocked = 0;
+        $failures = [];
         foreach ($states as $state) {
-            $plan = $this->planner->plan($state, $now, $maxRunsPerTask);
+            try {
+                $plan = $this->planner->plan($state, $now, $maxRunsPerTask);
+            } catch (Throwable $failure) {
+                if ($this->failurePolicy === PlanningFailurePolicy::FailFast) {
+                    throw $failure;
+                }
+                try {
+                    $paused = $this->pauseStore?->pauseIfCurrent($state);
+                } catch (Throwable $recoveryFailure) {
+                    throw new PlanningRecoveryException($failure, $recoveryFailure);
+                }
+                $failures[] = new PlanningFailure($state->task->id, $state->revision, $failure, $paused);
+                continue;
+            }
             switch ($this->store->commit($plan)) {
                 case CommitResult::Committed: ++$advanced; $staged += count($plan->runTimes); break;
                 case CommitResult::Conflict: ++$conflicts; break;
                 case CommitResult::Capacity: ++$blocked; break;
             }
         }
-        return new TickReport($now, count($states), $advanced, $staged, $conflicts, $blocked);
+        return new TickReport($now, count($states), $advanced, $staged, $conflicts, $blocked, $failures);
     }
 }

@@ -15,7 +15,7 @@ use InvalidArgumentException;
 use Psr\Clock\ClockInterface;
 
 /** Process-local reference adapter. No durability or cross-process synchronization. */
-final class MemoryStore implements ScheduleStoreInterface, OutboxStoreInterface, FailedOutboxStoreInterface
+final class MemoryStore implements ConditionalPauseStoreInterface, OutboxStoreInterface, FailedOutboxStoreInterface
 {
     public const MAX_LEASE_SECONDS = 604800;
     /** @var array<string, ScheduleState> */
@@ -165,6 +165,16 @@ final class MemoryStore implements ScheduleStoreInterface, OutboxStoreInterface,
         if ($state->paused !== $paused) {
             $this->putState($key, new ScheduleState($state->task, self::nextRevision($state), $state->nextRun, $paused));
         }
+        return true;
+    }
+
+    public function pauseIfCurrent(ScheduleState $expected): bool
+    {
+        $key = self::key($expected->task->id);
+        if (($this->states[$key] ?? null) !== $expected || $expected->paused || $expected->nextRun === null) {
+            return false;
+        }
+        $this->putState($key, new ScheduleState($expected->task, self::nextRevision($expected), $expected->nextRun, true));
         return true;
     }
 

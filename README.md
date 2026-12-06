@@ -213,10 +213,37 @@ write followed by a broker publish.
 most once per call, and stages up to `maxRunsPerTask` (1..1000) per schedule.
 `TickReport` describes only successfully confirmed state changes. A competing
 commit or full outbox has no effect on that schedule and is counted separately.
-A thrown error aborts the remaining tick; earlier confirmed commits remain.
+A thrown error aborts the remaining tick by default; earlier confirmed commits remain.
 A capacity rejection is batch-atomic, so reduce `maxRunsPerTask` when a store's
 free capacity cannot fit a batch. Due order is oldest cursor then binary task ID;
 there is no global fairness or cross-schedule execution ordering guarantee.
+
+### Planning failure isolation
+
+`Scheduler` accepts a `failurePolicy: PlanningFailurePolicy` option:
+
+| Policy | On an exception from the planner |
+| --- | --- |
+| `FailFast` (default) | Rethrow unchanged and stop the tick. |
+| `Continue` | Report the failure, leave the schedule unchanged and process remaining selected snapshots. |
+| `PauseFailed` | Conditionally pause the exact failing snapshot, report the outcome and process remaining selected snapshots. |
+
+`PauseFailed` requires a store implementing `ConditionalPauseStoreInterface`.
+The pause is an atomic compare-and-set, not an unconditional pause by task ID.
+A concurrent revision change, retirement or replacement cannot pause a newer
+snapshot. A successful pause preserves the cursor and already staged work.
+Use the normal resume/replace lifecycle to recover. `Continue` only isolates
+the selected batch; permanently failing oldest schedules can still occupy
+the whole due limit on subsequent ticks.
+
+`TickReport::$planningFailures` is a list of failures with the task ID,
+observed revision, original throwable and nullable `pauseApplied` (null:
+not attempted; false: stale/conflict; true: applied). `planningFailed`
+counts these failures separately from commit conflicts and capacity blocks.
+The report is for trusted operational code; do not expose raw exception
+objects or traces to untrusted clients. Errors from the clock, due validation
+or commit remain fail-fast under every policy. A failed/uncertain conditional
+pause aborts with `PlanningRecoveryException`, preserving both throwables.
 
 ### Registration lifecycle
 

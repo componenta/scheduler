@@ -191,6 +191,30 @@ Resource release by application code after a transition cannot roll it back.
 
 ## Planning and commit
 
+The default failure policy is `FailFast`, preserving existing behavior.
+`Continue` catches throwables from Planner only and reports them without
+committing that schedule. `PauseFailed` also requires the optional
+`ConditionalPauseStoreInterface`; unsupported stores are rejected at
+Scheduler construction. Its `pauseIfCurrent(expected)` operation must
+atomically compare an active non-exhausted snapshot from the same authority,
+advance its revision, and set paused while retaining the cursor and outbox.
+False has no effect; it is reported on the failed planning entry, not as a
+commit conflict. MemoryStore compares its exact authoritative snapshot object.
+Durable implementations must compare the authority, generation and revision
+(and cursor/state as necessary) transactionally. A failure during this
+operation can mean unknown settlement; Scheduler throws
+`PlanningRecoveryException` with both the planning and recovery exceptions.
+No commit is attempted for a failed planning result. Neither policy catches
+clock, malformed-due-batch or commit exceptions; those terminate the tick.
+Earlier successful commits remain confirmed, and later snapshots are not
+processed after a storage failure. On a returned report,
+examined = advanced + conflicts + capacityBlocked + planningFailed.
+A paused failed schedule remains a normal paused registration, not a separate
+durable quarantine status. Recovery and failure logging are application-owned.
+Continue does not guarantee fairness beyond the due batch; PauseFailed
+allows subsequent polls to progress past successfully paused poison tasks.
+
+
 `due(at, limit)` returns an advisory immutable list of distinct active snapshots
 with cursor `<= floor(at)`, ordered by cursor and binary task ID. A store may
 return fewer than `limit` but must not return non-due or duplicate records.
