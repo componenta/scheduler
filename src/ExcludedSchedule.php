@@ -12,16 +12,13 @@ use InvalidArgumentException;
 /** Subtract a finite union of absolute intervals from an immutable schedule. */
 final readonly class ExcludedSchedule implements ScheduleInterface
 {
-    public const MAX_WINDOWS = 10000;
+    public const DEFAULT_MAX_INPUTS = 10_000;
 
     /** @var list<ExclusionWindow> Sorted, disjoint, nonadjacent closed intervals. */
     public array $windows;
 
     public function __construct(public ScheduleInterface $schedule, ExclusionWindow ...$windows)
     {
-        if (count($windows) > self::MAX_WINDOWS) {
-            throw new InvalidArgumentException('Exclusions accept at most 10000 input windows.');
-        }
         // usort also reindexes named variadic arguments as a list.
         usort($windows, static fn (ExclusionWindow $a, ExclusionWindow $b): int => $a->from <=> $b->from);
         $normalized = [];
@@ -37,6 +34,29 @@ final readonly class ExcludedSchedule implements ScheduleInterface
             }
         }
         $this->windows = $normalized;
+    }
+
+    /**
+     * Collect a potentially lazy input with a configurable pre-normalization
+     * bound. Keys are ignored. Null explicitly disables the input bound.
+     * @param iterable<mixed> $windows
+     */
+    public static function fromIterable(ScheduleInterface $schedule, iterable $windows, ?int $maxInputs = self::DEFAULT_MAX_INPUTS): self
+    {
+        if ($maxInputs !== null && $maxInputs < 1) {
+            throw new InvalidArgumentException('Exclusion input limit must be positive or null.');
+        }
+        $collected = [];
+        foreach ($windows as $window) {
+            if ($maxInputs !== null && count($collected) >= $maxInputs) {
+                throw new InvalidArgumentException('Exclusion input limit exceeded.');
+            }
+            if (!$window instanceof ExclusionWindow) {
+                throw new InvalidArgumentException('Expected an exclusion window.');
+            }
+            $collected[] = $window;
+        }
+        return new self($schedule, ...$collected);
     }
 
     public function nextRunAfter(DateTimeImmutable $after): ?DateTimeImmutable

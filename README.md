@@ -80,10 +80,11 @@ idempotent business handler. The store is intentionally kept alive across ticks.
 | `IntervalSchedule($anchor, $seconds)` | Fixed elapsed seconds from an anchor; no drift or calendar interpretation. |
 | `CronSchedule($expression, $timezone)` | Five-field calendar cron with explicit timezone. |
 | `CronSchedule::daily/weekly/monthly(...)` | Convenience constructors over the same calendar rules. |
-| `CompositeSchedule($first, ...$others)` | Union of up to 64 direct members; equal instants produce a single run. |
-| `DateListSchedule(...$instants)` | Finite set of up to 10,000 input instants; sorts, deduplicates, and allows an empty set. |
+| `CompositeSchedule($first, ...$others)` | Union of one or more members; equal instants produce a single run. |
+| `DateListSchedule(...$instants)` | Finite set of explicit instants; sorts, deduplicates, and allows an empty set. |
 | `BoundedSchedule($schedule, $from, $until)` | Intersects any schedule with an inclusive absolute-time interval; either bound may be null. |
 | `ExcludedSchedule($schedule, ...$windows)` | Subtracts closed absolute-time exclusion windows without changing recurrence phase. |
+| `SearchLimitedSchedule($schedule, $limits)` | Selects query-local composition resource limits without changing the occurrence set. |
 
 `ScheduleInterface::nextRunAfter()` is exclusive; `previousRunAtOrBefore()`
 is inclusive. The latter is necessary for efficiently coalescing a long backlog.
@@ -101,16 +102,31 @@ including exhausted results. The direction is fixed by the lookup. Other
 schedule implementations are opaque leaves. No results persist across calls,
 and the public composition properties preserve the original structure.
 
-To bound traversal resource consumption, a composition lookup accepts at
-most 65,536 node requests (including the root and memo hits) and at most
-8,192 active built-in composition levels. An attempt to expand beyond either
-budget throws `SearchLimitException`, not an exhausted result. These are
-fixed per-lookup limits, not wall-clock, process-wide memory or custom leaf
-execution limits. Split excessive graphs or reduce their complexity.
+By default a composition lookup accepts at most 65,536 node requests
+(including the root and memo hits) and 8,192 active built-in composition
+levels. Use an explicit policy wrapper to increase, decrease or disable
+either limit:
+
+```php
+$schedule = new SearchLimitedSchedule(
+    $schedule,
+    new SearchLimits(maxRequests: 250_000, maxDepth: 20_000),
+);
+// Trusted finite input only:
+$schedule = new SearchLimitedSchedule($originalSchedule, SearchLimits::unlimited());
+```
+
+The root policy wrapper selects the initial limits. Nested policy wrappers
+can only tighten the entire lookup's limits, including work already performed;
+they never reset counters. A policy wrapper counts as a node request but does
+not add an active composition frame. Exceeding a limit throws
+`SearchLimitException`, not an exhausted result. These are traversal budgets,
+not elapsed-time, memory-byte or custom leaf execution limits. They do not
+override the independent cron horizon or constrain arbitrary opaque schedules.
 
 Explicit date lists normalize all values to exact UTC seconds at construction.
-The readonly `instants` property is sorted and deduplicated; input count is
-limited before deduplication. Next/previous queries use binary search. Empty
+The readonly `instants` property is sorted and deduplicated; materialized
+input has no fixed count limit. Next/previous queries use binary search. Empty
 lists are valid and always exhausted. Bounded schedules normalize exact bounds,
 reject reversed intervals, include both endpoints only if the wrapped schedule
 has an occurrence there, and retain the original recurrence phase. A null
@@ -119,7 +135,10 @@ provably empty directions do not call the wrapped schedule; other collaborator
 errors (including search limits) propagate. Bounds are absolute instants, not
 local calendar dates, and do not collapse distinct DST-fold occurrences.
 
-`ExcludedSchedule` takes up to 10,000 `ExclusionWindow` values. Each window
+`ExcludedSchedule` accepts materialized `ExclusionWindow` values without a
+fixed count limit. `ExcludedSchedule::fromIterable($schedule, $windows,
+maxInputs: 10000)` bounds collection of lazy input before normalization;
+pass a different positive limit or null explicitly. Each window
 has inclusive exact UTC-second endpoints; `ExclusionWindow::instant($at)`
 excludes a single instant. Empty input preserves the wrapped schedule. The
 readonly `windows` list is sorted, merged (including adjacent intervals) and

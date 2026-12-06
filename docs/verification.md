@@ -436,3 +436,17 @@ target. No thresholds or mutator exclusions were changed.
   conditional pause capability is opt-in. The default remains fail-fast;
   a separate durable quarantine status is intentionally not simulated by
   pause. No mutation exclusions or lowered thresholds.
+
+## Configurable composition limits
+
+- The planning-isolation commit passed CI run 47706865545 on all three platforms:
+  183 PHPUnit scenarios and 1158/1167 executable lines (99.2288%).
+- Six new scenarios cover exact configurable boundaries, nested budget
+  tightening (including prior depth and requests), trusted unlimited mode,
+  large materialized collections, the fast-path default limit across 65535
+  exclusions, and bounded iterable collection before normalization. The first
+  five failed on the recovered baseline and passed after implementation.
+- Local PHP 8.4.24: 165 available scenarios passed without diagnostics, including
+  the seven planning-failure cases and six new search-limit cases. Source,
+  tests, scripts and benchmark syntax checks passed. The full current 189-case
+  suite requires its own CI result. No lowered mutation thresholds or exclusions.

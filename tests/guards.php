@@ -257,7 +257,7 @@ function guardCases(): array
             same(count($composite->schedules), 64);
             same(ts($composite->nextRunAfter(at(253402300798))), 253402300799);
             same($composite->nextRunAfter(at(253402300799)), null);
-            throws(InvalidArgumentException::class, static fn () => new CompositeSchedule($s, ...array_fill(0, 64, $s)));
+            same(count((new CompositeSchedule($s, ...array_fill(0, 64, $s)))->schedules), 65);
             foreach ([at(-1), at(253402300800)] as $bad) {
                 throws(InvalidArgumentException::class, static fn () => $composite->nextRunAfter($bad));
                 throws(InvalidArgumentException::class, static fn () => $composite->previousRunAtOrBefore($bad));

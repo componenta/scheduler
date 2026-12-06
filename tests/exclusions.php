@@ -83,7 +83,7 @@ function exclusionCases(): array
             throws(ScheduleContractException::class, static fn () => $s->nextRunAfter(at(1)));
             throws(ScheduleContractException::class, static fn () => $s->previousRunAtOrBefore(at(1)));
             $w = ExclusionWindow::instant(at(1));
-            throws(\InvalidArgumentException::class, static fn () => new ExcludedSchedule($s, ...array_fill(0, ExcludedSchedule::MAX_WINDOWS + 1, $w)));
+            throws(\InvalidArgumentException::class, static fn () => ExcludedSchedule::fromIterable($s, array_fill(0, ExcludedSchedule::DEFAULT_MAX_INPUTS + 1, $w)));
         },
         'absolute exclusions distinguish folded instants and compose with scheduler' => static function (): void {
             $first = ts(at('2026-10-25 00:30Z'));

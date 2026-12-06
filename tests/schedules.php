@@ -28,11 +28,10 @@ function scheduleCases(): array
             same($empty->nextRunAfter(at(0)), null);
             same($empty->previousRunAtOrBefore(at(253402300799)), null);
         },
-        'date list rejects out-of-domain, fractional and excessive inputs' => static function (): void {
+        'date list rejects out-of-domain and fractional inputs and accepts large lists' => static function (): void {
             throws(\InvalidArgumentException::class, static fn () => new DateListSchedule(at(-1)));
             throws(\InvalidArgumentException::class, static fn () => new DateListSchedule(at('1970-01-01T00:00:00.000001Z')));
-            throws(\InvalidArgumentException::class, static fn () => new DateListSchedule(...array_fill(0, 10001, at(1))));
-            $schedule = new DateListSchedule(...array_fill(0, 10000, at(1)));
+            $schedule = new DateListSchedule(...array_fill(0, 10001, at(1)));
             same(count($schedule->instants), 1);
             throws(\InvalidArgumentException::class, static fn () => $schedule->nextRunAfter(at(-1)));
         },

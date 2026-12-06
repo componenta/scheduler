@@ -27,7 +27,7 @@ deserialization or these live authorities to untrusted input.
 ## Schedule composition
 
 `CompositeSchedule` is set union. It retains the original ordered list of
-1..64 direct member objects, including repeated references. Each lookup
+one or more direct member objects, including repeated references. Each lookup
 evaluates built-in union, bounded and excluded nodes iteratively. Memoization
 uses the object identity and the effective query second, with a fixed
 direction for the entire lookup. Equal queries share results (including null);
@@ -40,24 +40,26 @@ redundant. Collaborator exceptions propagate unchanged and are not converted
 into exhausted schedules. A single unary wrapper over an opaque leaf needs
 no memoization because its effective cursor advances in one direction.
 
-The built-in composition engine has a fixed budget of 65,536 node requests
-per lookup, including the root and memo hits, and allows expansion at at
-most 8,192 active composition levels. An additional request or a new
-composition expansion beyond these bounds throws `SearchLimitException`
-before evaluating that node. The exact limits are permitted. A memo hit
-does not expand a new frame. The single-wrapper fast path is bounded by the
-normalized exclusion count (at most 10,000 intervals plus one leaf query)
-or a single bounded lookup, so it remains below both budgets. All counters
-and cached results are query-local; a failed lookup yields no partial
-result. Registration or planning propagates the exception without
-committing that schedule. Earlier successful commits in the same tick are
-unaffected. These budgets bound engine traversal and memo entries, not the
-size of supplied objects, elapsed time, memory bytes, object destruction,
-or work performed inside opaque leaf implementations. A valid but very
-large graph can now fail explicitly instead of exhausting process resources.
+The built-in composition engine defaults to 65,536 node requests and 8,192
+active composition levels per lookup. A root `SearchLimitedSchedule`
+selects its immutable `SearchLimits` policy instead; each limit is positive
+or null (unlimited). A policy wrapper consumes a request, but not a frame.
+Nested policies monotonically tighten each finite limit for the whole
+lookup, including requests and maximum expanded depth already observed.
+They cannot relax a finite outer limit or reset counters. Only encountered
+policies apply; provably empty branches are not evaluated. All memo hits
+count as requests, but do not expand frames. The single-wrapper fast path
+counts root and leaf requests against the same default request budget.
+Additional requests or expansions beyond the current budget raise
+`SearchLimitException`; no partial result is returned. A failed
+registration or plan does not commit that schedule, and earlier successful
+commits in a tick are unaffected. Limits do not bound supplied objects,
+elapsed time, memory bytes, object destruction or work inside opaque
+leaves (including independent cron searches). Disabling budgets is intended
+for trusted finite graphs with external resource controls.
 
-`DateListSchedule` accepts 0..10,000 exact whole-second instants, measured
-before deduplication. Construction sorts and normalizes to UTC. The readonly
+`DateListSchedule` accepts any finite materialized list of exact whole-second
+instants. Construction sorts and normalizes to UTC. The readonly
 `instants` property exposes a list of native immutable dates; equal absolute
 instants collapse regardless of source timezone. Next/previous queries are
 O(log n) and obey the same exclusive/inclusive semantics as other schedules.
@@ -80,8 +82,10 @@ UTC identity of both occurrences in an ambiguous local-time fold.
 schedule's occurrences outside the union of `ExclusionWindow` values. The
 window constructor requires two exact whole-second instants within the epoch,
 normalizes to native immutable UTC and rejects reversed bounds. Both endpoints
-are excluded. Equal endpoints denote one instant. The number of input windows
-is bounded at 10,000 before normalization; zero is allowed. The readonly
+are excluded. Equal endpoints denote one instant. The materialized constructor has no
+fixed input count cap; zero is allowed. The fromIterable factory defaults
+to at most 10,000 inputs before normalization, with a positive custom limit
+or explicit null for unbounded collection. The readonly
 `windows` snapshot sorts and merges overlapping and adjacent intervals, with
 no expansion of the excluded set. Other windows remain disjoint. A local-day
 blackout must be translated into absolute seconds by the caller.

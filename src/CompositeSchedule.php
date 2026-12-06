@@ -7,7 +7,6 @@ namespace Componenta\Scheduler;
 use Componenta\Scheduler\Internal\CompositionSearch;
 use Componenta\Scheduler\Internal\Time;
 use DateTimeImmutable;
-use InvalidArgumentException;
 
 /** Set union, with simultaneous occurrences deduplicated. */
 final readonly class CompositeSchedule implements ScheduleInterface
@@ -17,9 +16,6 @@ final readonly class CompositeSchedule implements ScheduleInterface
 
     public function __construct(ScheduleInterface $first, ScheduleInterface ...$others)
     {
-        if (count($others) > 63) {
-            throw new InvalidArgumentException('A composite accepts at most 64 direct members.');
-        }
         $this->schedules = [$first, ...array_values($others)];
     }
 

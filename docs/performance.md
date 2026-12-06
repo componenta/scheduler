@@ -182,3 +182,13 @@ completed with the correct result. These are local measurements, not hard
 byte or latency guarantees. The new limits cap traversal and memo entries
 without changing successful lookup semantics below the limits. They do
 not limit leaf-specific searches or the construction of the input graph.
+
+### Configurable composition budgets
+
+The fixed limits described in earlier measurements are now defaults. A root
+SearchLimitedSchedule can select larger, smaller or unlimited budgets;
+nested policies only tighten them. The direct-wrapper path also counts
+requests, so large exclusion lists cannot bypass the default. Materialized
+input collections have no artificial count caps, but their construction
+still consumes memory and sorting work. The streamed exclusion factory
+bounds input consumption independently of lookup budgets.

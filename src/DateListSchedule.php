@@ -6,21 +6,15 @@ namespace Componenta\Scheduler;
 
 use Componenta\Scheduler\Internal\Time;
 use DateTimeImmutable;
-use InvalidArgumentException;
 
 /** An immutable finite set of explicit UTC instants, including the empty set. */
 final readonly class DateListSchedule implements ScheduleInterface
 {
-    public const MAX_INPUTS = 10000;
-
     /** @var list<DateTimeImmutable> Sorted, distinct, whole-second UTC instants. */
     public array $instants;
 
     public function __construct(DateTimeImmutable ...$instants)
     {
-        if (count($instants) > self::MAX_INPUTS) {
-            throw new InvalidArgumentException('Date list accepts at most 10000 input instants.');
-        }
         $members = [];
         foreach ($instants as $instant) {
             $members[Time::exact($instant)] = true;

@@ -101,10 +101,10 @@ function mutationBoundaryCases(): array
                 public function previousRunAtOrBefore(DateTimeImmutable $at): ?DateTimeImmutable { throw new \RuntimeException('Unexpected delegation'); }
             };
             same((new ExcludedSchedule($never))->nextRunAfter(at(Time::MAX)), null);
-            // Capacity is measured before normalization, and the exact boundary is allowed.
-            $full = new ExcludedSchedule($composite, ...array_fill(0, 10000, $w));
+            // Streaming input capacity is measured before normalization.
+            $full = ExcludedSchedule::fromIterable($composite, array_fill(0, 10000, $w));
             same(count($full->windows), 1);
-            throws(InvalidArgumentException::class, static fn () => new ExcludedSchedule($composite, ...array_fill(0, 10001, $w)));
+            throws(InvalidArgumentException::class, static fn () => ExcludedSchedule::fromIterable($composite, array_fill(0, 10001, $w)));
         },
         'time conversion and interval arithmetic are exact at both epoch ends' => static function (): void {
             foreach ([0, 1, 999999, 1000000, Time::MAX_MICROS - 1, Time::MAX_MICROS] as $micros) {
