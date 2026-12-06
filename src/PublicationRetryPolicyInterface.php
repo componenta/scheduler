@@ -10,7 +10,8 @@ use Throwable;
 interface PublicationRetryPolicyInterface
 {
     /**
-     * Return a delay of 0..604800 seconds, or null to leave the existing claim
+     * Return a nonnegative delay within the publisher/store's configured policy
+     * and supported time domain, or null to leave the existing claim
      * to expire normally. Called once per thrown dispatch failure. Attempt counts
      * acquisitions in the current delivery cycle. No lease authority is supplied.
      * The downstream effect may already have occurred; preserve occurrence identity.

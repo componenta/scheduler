@@ -17,7 +17,8 @@ use Psr\Clock\ClockInterface;
 /** Process-local reference adapter. No durability or cross-process synchronization. */
 final class MemoryStore implements ConditionalPauseStoreInterface, OutboxStoreInterface, FailedOutboxStoreInterface
 {
-    public const MAX_LEASE_SECONDS = 604800;
+    /** @deprecated Default policy ceiling, not a universal maximum. */
+    public const MAX_LEASE_SECONDS = DeliveryLimits::DEFAULT_MAX_SECONDS;
     /** @var array<string, ScheduleState> */
     private array $states = [];
     private readonly IndexedMinHeap $dueIndex;
@@ -42,6 +43,7 @@ final class MemoryStore implements ConditionalPauseStoreInterface, OutboxStoreIn
         private readonly ?int $retiredCapacity = 10000,
         private readonly ?int $maxDeliveryAttempts = null,
         private readonly PlanningLimits $planningLimits = new PlanningLimits(),
+        private readonly DeliveryLimits $deliveryLimits = new DeliveryLimits(),
     )
     {
         if (($outboxCapacity !== null && $outboxCapacity < 1) || ($scheduleCapacity !== null && $scheduleCapacity < 1) || ($retiredCapacity !== null && $retiredCapacity < 1)) {
@@ -242,7 +244,9 @@ final class MemoryStore implements ConditionalPauseStoreInterface, OutboxStoreIn
 
     public function claim(int $leaseSeconds): ?Delivery
     {
-        self::validateDelay($leaseSeconds, 1);
+        if (!$this->deliveryLimits->acceptsLease($leaseSeconds)) {
+            throw new InvalidArgumentException('Lease outside the configured duration range.');
+        }
         $now = $this->observeLeaseClock();
         $exhausted = [];
         foreach ($this->pendingIndex->eligible($now) as $id) {
@@ -365,7 +369,9 @@ final class MemoryStore implements ConditionalPauseStoreInterface, OutboxStoreIn
 
     public function renew(Delivery $delivery, int $leaseSeconds): ?Delivery
     {
-        self::validateDelay($leaseSeconds, 1);
+        if (!$this->deliveryLimits->acceptsLease($leaseSeconds)) {
+            throw new InvalidArgumentException('Lease outside the configured duration range.');
+        }
         $now = $this->observeLeaseClock();
         $id = $delivery->occurrence->id;
         $entry = $this->outbox[$id] ?? null;
@@ -394,7 +400,9 @@ final class MemoryStore implements ConditionalPauseStoreInterface, OutboxStoreIn
 
     public function release(Delivery $delivery, int $delaySeconds = 0): bool
     {
-        self::validateDelay($delaySeconds, 0);
+        if (!$this->deliveryLimits->acceptsDelay($delaySeconds)) {
+            throw new InvalidArgumentException('Delay outside the configured duration range.');
+        }
         $now = $this->observeLeaseClock();
         $id = $delivery->occurrence->id;
         $entry = $this->outbox[$id] ?? null;
@@ -418,20 +426,13 @@ final class MemoryStore implements ConditionalPauseStoreInterface, OutboxStoreIn
         return $this->leaseClock = max($this->leaseClock, $sample);
     }
 
-    private static function validateDelay(int $seconds, int $minimum): void
-    {
-        if ($seconds < $minimum || $seconds > self::MAX_LEASE_SECONDS) {
-            throw new InvalidArgumentException('Delay or lease outside the supported range.');
-        }
-    }
-
     private static function deadline(int $now, int $seconds): int
     {
-        $duration = $seconds * Time::MICROS_PER_SECOND;
-        if ($duration > Time::MAX_MICROS - $now) {
+        // Check before multiplying, even with unlimited policy ceilings.
+        if ($seconds > intdiv(Time::MAX_MICROS - $now, Time::MICROS_PER_SECOND)) {
             throw new InvalidArgumentException('Deadline exceeds supported epoch.');
         }
-        return $now + $duration;
+        return $now + $seconds * Time::MICROS_PER_SECOND;
     }
 
     private static function nextRevision(ScheduleState $state): int

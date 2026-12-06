@@ -6,7 +6,9 @@ namespace Componenta\Scheduler;
 
 interface OutboxStoreInterface
 {
-    /** Atomically claim one available occurrence for 1..604800 seconds, or return null.
+    /** Atomically claim one available occurrence for a positive lease duration, or return null.
+     * Enforce the adapter's configured duration ceiling and representable deadline.
+     * The portable default profile permits 1..604800 seconds.
      * Every acquisition receives a fresh token and increments the occurrence's attempt
      * count, beginning at one (or one after an administrative redrive). Expiration uses
      * the store's time authority. A bounded delivery profile may also quarantine
@@ -21,7 +23,8 @@ interface OutboxStoreInterface
      * Extend the current unexpired claim to max(existing deadline, store time + lease).
      * The same token and attempt are retained; earlier snapshots of this acquisition
      * remain valid until release, acknowledgement or expiry. Return null if stale.
-     * Duration is 1..604800 seconds. No mutation on invalid input or stale ownership.
+     * Duration must fit the configured lease policy and supported time domain.
+     * No mutation on invalid input or stale ownership.
      * A remote exception may mean unknown renewal; it does not prove ownership.
      *
      * @phpstan-impure
@@ -37,7 +40,8 @@ interface OutboxStoreInterface
     public function acknowledge(Delivery $delivery): bool;
 
     /**
-     * Release the current unexpired claim and defer eligibility by 0..604800 seconds.
+     * Release the current unexpired claim and defer eligibility by a nonnegative
+     * duration within the configured delay policy and supported time domain.
      *
      * @phpstan-impure
      */

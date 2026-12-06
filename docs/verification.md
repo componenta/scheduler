@@ -464,3 +464,14 @@ target. No thresholds or mutator exclusions were changed.
   must be finite positive integers. SchedulePlan validates structural
   invariants; operational caps belong to Planner and the adapter. No
   mutation exclusions or lowered thresholds.
+
+## Configurable delivery and payload limits
+
+- Five scenarios failed before the new configuration was implemented. All
+  pass afterward, covering independent lease/delay ceilings, exact long
+  fractional deadlines, epoch arithmetic with disabled policy caps, long
+  publication retry delays and large binary payloads. Default conformance
+  bounds remain unchanged. No mutation exclusions or lowered thresholds.
+- Local PHP 8.4.24: 173 available scenarios passed without diagnostics;
+  source, tests, scripts and benchmark syntax checks passed. The full
+  current 197-case suite requires CI.

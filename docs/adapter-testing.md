@@ -100,3 +100,9 @@ lease expiry against actual database time, worker/process loss after acceptance,
 query plans, resource budgets and migrations. If a database cannot represent
 binary payloads or exact timestamps, it must adapt the representation without
 changing the public values. See [the adapter acceptance requirements](contracts.md#required-adapter-acceptance-cases).
+
+The standard conformance fixtures use the portable default duration policy
+(leases 1..604800 and release delays 0..604800 seconds). Adapters offering
+other configured ceilings should additionally test exact custom boundaries,
+large-duration arithmetic, and rejection without mutation using their own
+profile. Transport-specific payload size limits must be tested separately.

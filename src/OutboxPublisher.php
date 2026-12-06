@@ -16,9 +16,10 @@ final readonly class OutboxPublisher
         private TaskDispatcherInterface $dispatcher,
         private int $leaseSeconds = 60,
         private ?PublicationRetryPolicyInterface $retryPolicy = null,
+        private DeliveryLimits $deliveryLimits = new DeliveryLimits(),
     ) {
-        if ($leaseSeconds < 1 || $leaseSeconds > 604800) {
-            throw new InvalidArgumentException('Lease must be 1..604800 seconds.');
+        if (!$deliveryLimits->acceptsLease($leaseSeconds)) {
+            throw new InvalidArgumentException('Lease outside the configured duration range.');
         }
     }
 
@@ -39,8 +40,8 @@ final readonly class OutboxPublisher
                 try {
                     $delay = $this->retryPolicy->delayAfterFailure($delivery->occurrence, $delivery->attempt, $failure);
                     if ($delay !== null) {
-                        if ($delay < 0 || $delay > 604800) {
-                            throw new ScheduleContractException('Retry policy returned a delay outside 0..604800 seconds.');
+                        if (!$this->deliveryLimits->acceptsDelay($delay)) {
+                            throw new ScheduleContractException('Retry policy returned a delay outside the configured duration range.');
                         }
                         // False means ownership was lost: never settle a newer claim.
                         $this->store->release($delivery, $delay);

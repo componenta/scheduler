@@ -270,7 +270,7 @@ schedule, a prior schedule's committed outbox rows remain recoverable.
 
 ## Outbox
 
-`claim(leaseSeconds)` atomically acquires one available item (duration 1..604800
+`claim(leaseSeconds)` atomically acquires one available item (default duration 1..604800
 seconds). The returned `Delivery` contains the exact immutable occurrence,
 unique token, acquisition attempt (positive, starting at one), and expiry
 (microsecond precision). Every successful claim increments the attempt; release
@@ -302,7 +302,8 @@ An optional `PublicationRetryPolicyInterface` classifies only a thrown exception
 from `TaskDispatcherInterface::dispatch`, once for that acquisition. It receives
 the occurrence, acquisition attempt and original throwable; no settlement
 capability is passed. Returning null leaves the existing claim to expire. A
-non-null delay in 0..604800 seconds requests one fenced release, measured from
+non-null nonnegative delay within the configured duration policy requests
+one fenced release, measured from
 store time, not publisher time. The publisher validates this range before
 requesting release. A contract violation or exception from the policy/release
 results in `PublicationRecoveryException` preserving both throwable identities;
@@ -411,3 +412,19 @@ set while a call is suspended can leave an orphaned lock in the copy. A guard
 therefore rejects cloning, serialization and deserialization; construct a fresh
 instance explicitly when independent coordination is wanted. It cannot provide
 cross-process mutual exclusion, and the wrapped dispatcher remains application-owned.
+
+## Input and delivery policies
+
+ScheduledTask defaults to a 1 MiB byte cap and accepts a nonnegative custom
+maxPayloadBytes or null. The cap is a construction policy, not a component
+of the task's immutable definition or occurrence identity; adapter codecs
+and transports must preserve the exact payload or reject unsupported sizes.
+DeliveryLimits independently configures lease and release-delay ceilings.
+The portable default allows leases of 1..604800 and delays of 0..604800
+seconds. Null disables the policy cap, but all durations and computed
+deadlines must still fit the supported epoch. MemoryStore validates before
+sampling its clock and checks remaining representable microseconds before
+multiplication. Publisher and retry policies validate their own configured
+ceilings; the store is the final authority and can reject stricter limits.
+A duration-policy mismatch must not be interpreted as confirmed publication
+or as a successful release. Recovery errors preserve both throwables.

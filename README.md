@@ -324,7 +324,11 @@ implemented at the actual execution boundary. See [the lifecycle contract](docs/
 `Occurrence` snapshots handler alias, opaque payload, scheduled instant and a
 stable SHA-256 ID derived from the versioned task ID and scheduled UTC second.
 It contains no arbitrary PHP executable or class name resolution. Use a trusted
-handler registry in an adapter. Payload is limited to 1 MiB per registration.
+handler registry in an adapter. Payload defaults to a 1 MiB byte limit per
+registration; set `ScheduledTask(..., maxPayloadBytes: ...)` explicitly to
+increase or reduce it (zero allows only empty payload, null removes the cap).
+The limit is an input policy, not occurrence metadata. Durable transports
+must accept the chosen size or reject it explicitly.
 
 A claim uses an opaque token and a store-authoritative microsecond deadline.
 Acknowledgement and release require that the token still owns an unexpired
@@ -345,6 +349,30 @@ By default a dispatcher exception propagates unchanged and the claim expires
 for redelivery. A store exception can mean an unknown settlement. `Published`
 means acceptance AND acknowledgement, not completion of a business operation.
 
+### Delivery duration limits
+
+`DeliveryLimits` configures lease and deferred-release duration ceilings
+independently. Both default to 604,800 seconds (seven days). Configure
+matching policies for the publisher, retry strategy and adapter:
+
+```php
+$limits = new DeliveryLimits(maxLeaseSeconds: 864_000, maxDelaySeconds: 1_209_600);
+$store = new MemoryStore($clock, deliveryLimits: $limits);
+$publisher = new OutboxPublisher(
+    $store,
+    $dispatcher,
+    leaseSeconds: 864_000,
+    retryPolicy: new FixedPublicationRetryPolicy(700_000, $limits),
+    deliveryLimits: $limits,
+);
+```
+
+`DeliveryLimits::unlimited()` disables policy ceilings, never the epoch
+or integer representation checks. Leases remain positive; delays remain
+nonnegative. A duration whose deadline would exceed the supported epoch
+is rejected before changing the occurrence. Adapter-specific constraints
+may be stricter than the publisher policy.
+
 ### Deferred publication retry
 
 To explicitly release a failed publication for another attempt after a delay:
@@ -359,7 +387,8 @@ $publisher = new OutboxPublisher(
 ```
 
 Implement `PublicationRetryPolicyInterface::delayAfterFailure()` to classify
-errors and choose a delay from 0 to 604800 seconds, or return null to leave the
+errors and choose a delay within the configured policy (0..604800 seconds
+by default), or return null to leave the
 current claim until expiry. The policy receives the immutable occurrence,
 acquisition attempt and original throwable, but no lease token. The delay is
 measured from the store's release time; no sleeping or inline retry occurs.
