@@ -20,6 +20,14 @@ concurrent writers or a bounded maintenance-only poll needs separate tests.
 | `StoreConformance::coreCases($fresh)` | At least 4 registrations, 3 outbox slots, 2 tombstones, at least 3 delivery attempts (or unlimited). |
 | `StoreConformance::boundedCases($fresh)` | Exactly 2 attempts per delivery cycle, room for 2 registrations and occurrences, administrative port exposed. |
 | `StoreConformance::capacityCases($fresh)` | Exactly 1 outbox slot and 1 tombstone slot, at least 2 registrations, at least 3 attempts (or unlimited). |
+| `StoreConformance::conditionalPauseCases($fresh)` | Conditional pause capability, at least 2 registration and outbox slots and 1 tombstone; a second independent authority can be created within the same case. |
+
+The conditional-pause profile exercises the exact observed generation and
+revision, retained cursor and staged occurrences, invalidation of pre-pause
+plans, and rejection of stale, foreign, paused, missing, retired and exhausted
+snapshots. The second fixture must be a genuinely separate storage authority,
+not a new connection to the same authority. This profile does not prove
+concurrent compare-and-set atomicity; test that on real storage.
 
 Only run optional profiles supported by the adapter. Each factory must return an
 empty authority, including no tombstones, and the scenario sets its time to a

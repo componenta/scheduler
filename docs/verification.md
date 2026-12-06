@@ -486,3 +486,30 @@ target. No thresholds or mutator exclusions were changed.
   diagnostics; syntax checks passed. The full current 200-case suite
   requires CI. The previous default 400-year horizon remains unchanged;
   disabling the policy cap does not extend the supported epoch.
+
+## Configurable-policy follow-up audit
+
+- Commit d44ef7347dd82fc28b855aa725a45b9e0f41c9dd passed
+  [CI run 47708490566](https://github.com/componenta/scheduler/actions/runs/47708490566):
+  200 scenarios, Linux PHP 8.4/8.5 and Windows PHP 8.4, PHPStan max,
+  PHPBench smoke and 1213/1223 executable lines (99.1823%). Its full
+  Infection result was still pending at the start of this audit.
+- Added an optional portable conditional-pause profile. Two scenarios
+  cover successful compare-and-set, unchanged cursor/definition and
+  staged work, stale plans before and after resume, and distinct
+  authorities plus retired/exhausted snapshots. Four deliberately
+  incorrect adapter behaviors are rejected with the expected diagnostics.
+- Added a policy interaction test: a real composition request limit
+  allows registration, then fails during planning as a previously
+  pruned branch becomes eligible. FailFast propagates, Continue reports
+  without changing the snapshot, PauseFailed conditionally pauses, and
+  unaffected work is staged only under the continuation policies.
+- The available local PHP 8.4.24 suite (176 recovered scenarios plus
+  five new) passed 181/181, with zero runtime diagnostics; 95 available
+  PHP files passed lint. All 19 changed runtime implementation blob IDs
+  were checked against the published base. The restored local copy has
+  an older version of the pre-existing conformance cases and lacks
+  some previously published tests; the new profile and its test
+  interactions were tested locally, and the complete 205-scenario
+  checkout requires CI. No scheduler runtime logic, dependencies or
+  quality thresholds changed.

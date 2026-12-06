@@ -6,6 +6,7 @@ namespace Componenta\Scheduler\Testing;
 
 use Closure;
 use Componenta\Scheduler\CommitResult;
+use Componenta\Scheduler\ConditionalPauseStoreInterface;
 use Componenta\Scheduler\Delivery;
 use Componenta\Scheduler\FailedOccurrence;
 use Componenta\Scheduler\IntervalSchedule;
@@ -333,6 +334,90 @@ final class StoreConformance
                 self::check($s->status('second') === RegistrationStatus::Registered && $s->replace('second', self::initial('third')) === ReplacementResult::Capacity && $s->status('third') === RegistrationStatus::Unknown, 'Rejected replacement changed lifecycle state.');
                 $b = self::claim($f);
                 self::check(self::sameOccurrence($b->occurrence, new Occurrence($second->task, self::at())) && $f->outbox->acknowledge($b), 'Lifecycle rejection changed staged work.');
+            },
+        ]);
+    }
+
+    /**
+     * Fresh isolated authority per case, with conditional pause support, room
+     * for two registrations, two outbox entries and one retirement. The factory
+     * must also be able to create a second independent authority in the same case.
+     * @param callable(): StoreFixture $fresh
+     * @return array<string, Closure(): void>
+     */
+    public static function conditionalPauseCases(callable $fresh): array
+    {
+        return self::bind($fresh, [
+            'store: conditional pause fences stale plans and preserves staged work' => static function (StoreFixture $f): void {
+                $s = $f->schedules;
+                if (!$s instanceof ConditionalPauseStoreInterface) {
+                    throw new RuntimeException('Missing conditional pause capability.');
+                }
+                $task = new ScheduledTask('conditional', 'report.run', "\0\xffpause", new IntervalSchedule(self::at(), 1), MissedRunPolicy::CatchUp);
+                self::check($s->register(new ScheduleState($task, 0, self::at())), 'Registration failed.');
+                $planner = new Planner();
+                self::check($s->commit($planner->plan(self::state($f, $task->id), self::at(), 1)) === CommitResult::Committed, 'Initial staging failed.');
+                $f->setTime(self::at(1));
+                $snapshot = self::state($f, $task->id);
+                $oldPlan = $planner->plan($snapshot, self::at(1), 1);
+                self::check($s->pauseIfCurrent($snapshot), 'Current snapshot was not paused.');
+                $paused = self::state($f, $task->id);
+                self::check(self::sameState($paused, new ScheduleState($task, 2, self::at(1), true)), 'Conditional pause changed the cursor or definition.');
+                self::check($s->due(self::at(1), 1) === [], 'Conditional pause left work due.');
+                self::check($s->commit($oldPlan) === CommitResult::Conflict, 'Pre-pause plan was accepted.');
+                self::check(!$s->pauseIfCurrent($snapshot), 'Stale snapshot was paused.');
+                self::check(!$s->pauseIfCurrent($paused), 'Already paused snapshot was accepted.');
+                self::check(self::sameState(self::state($f, $task->id), $paused), 'Rejected pause changed state.');
+                self::check($s->setPaused($task->id, false), 'Resume failed.');
+                $resumed = self::state($f, $task->id);
+                self::check(self::sameState($resumed, new ScheduleState($task, 3, self::at(1))), 'Resume changed the definition or cursor.');
+                self::check(!$s->pauseIfCurrent($snapshot), 'Pre-pause snapshot was accepted after resume.');
+                self::check(!$s->pauseIfCurrent($paused), 'Paused snapshot was accepted after resume.');
+                self::check(self::sameState(self::state($f, $task->id), $resumed), 'Rejected stale pause changed the resumed snapshot.');
+                self::check($s->commit($oldPlan) === CommitResult::Conflict, 'Pre-pause plan was accepted after resume.');
+                self::check($s->commit($planner->plan($resumed, self::at(1), 1)) === CommitResult::Committed, 'Resumed planning failed.');
+                $expected = [];
+                foreach ([self::at(), self::at(1)] as $time) {
+                    $run = new Occurrence($task, $time);
+                    $expected[$run->id] = $run;
+                }
+                for ($i = 0; $i < 2; ++$i) {
+                    $delivery = self::claim($f);
+                    $run = $expected[$delivery->occurrence->id] ?? null;
+                    self::check($run !== null && self::sameOccurrence($delivery->occurrence, $run), 'Conditional pause changed staged work.');
+                    unset($expected[$delivery->occurrence->id]);
+                    self::check($f->outbox->acknowledge($delivery), 'Acknowledgement failed.');
+                }
+                self::check($expected === [] && $f->outbox->claim(10) === null, 'Conditional pause lost or invented staged work.');
+            },
+            'store: conditional pause rejects foreign retired and exhausted snapshots' => static function (StoreFixture $f) use ($fresh): void {
+                $s = $f->schedules;
+                if (!$s instanceof ConditionalPauseStoreInterface) {
+                    throw new RuntimeException('Missing conditional pause capability.');
+                }
+                $other = $fresh();
+                $other->setTime(self::at());
+                $initial = self::initial('foreign');
+                self::check($s->register($initial) && $other->schedules->register($initial), 'Registration failed.');
+                $own = self::state($f, 'foreign');
+                $foreign = self::state($other, 'foreign');
+                self::check(!$s->pauseIfCurrent($foreign), 'Foreign snapshot was accepted.');
+                self::check(self::sameState(self::state($f, 'foreign'), $own), 'Rejected foreign pause changed state.');
+                self::check(self::sameState(self::state($other, 'foreign'), $foreign), 'Foreign authority changed.');
+                self::check($other->schedules->register(self::initial('missing')), 'Registration failed.');
+                self::check(!$s->pauseIfCurrent(self::state($other, 'missing')), 'Missing snapshot was accepted.');
+                self::check($s->status('missing') === RegistrationStatus::Unknown, 'Rejected pause reserved a missing ID.');
+                $plan = (new Planner())->plan($own, self::at(), 1);
+                self::check($s->commit($plan) === CommitResult::Committed, 'Initial staging failed.');
+                $exhausted = self::state($f, 'foreign');
+                self::check(!$s->pauseIfCurrent($exhausted), 'Exhausted snapshot was accepted.');
+                self::check(self::sameState(self::state($f, 'foreign'), new ScheduleState($initial->task, 1, null)), 'Rejected exhausted pause changed state.');
+                self::check($s->retire('foreign') === RetirementResult::Retired, 'Retirement failed.');
+                self::check(!$s->pauseIfCurrent($own), 'Retired snapshot was accepted.');
+                self::check($s->status('foreign') === RegistrationStatus::Retired && $s->state('foreign') === null, 'Rejected pause revived a retired generation.');
+                $delivery = self::claim($f);
+                self::check(self::sameOccurrence($delivery->occurrence, new Occurrence($initial->task, self::at())), 'Rejected pause changed staged work.');
+                self::check($f->outbox->acknowledge($delivery) && $f->outbox->claim(10) === null, 'Rejected pause left extra staged work.');
             },
         ]);
     }
