@@ -382,3 +382,40 @@ target. No thresholds or mutator exclusions were changed.
   zero failures/diagnostics; 81 available PHP files linted. The entire
   current suite, Composer, PHPStan, coverage and full Infection require
   CI on this commit. No mutation exclusions or lowered thresholds.
+
+## Counter exhaustion and eighth mutation report
+
+- Commit ae1f7a93e1e1167f4fa447a2f13cc173434edc1a passed
+  [CI run 47581174219](https://github.com/componenta/scheduler/actions/runs/47581174219):
+  173 PHPUnit scenarios, all three platform jobs, PHPStan max, PHPBench and
+  1136/1147 executable lines (99.0410%). The
+  [eighth Infection run](https://github.com/componenta/scheduler/actions/runs/47581174198)
+  reports 2405 generated mutants, 2101 killed, 255 escaped, 8 uncovered,
+  37 timed out and 4 errored (MSI 87.53%, covered-code MSI 87.82%).
+  The 90% gates are not met.
+- Inspection of the detailed mutation artifact found 137 of the 255
+  escapes in StoreConformance, 51 in CronSchedule, 20 in IndexedMinHeap,
+  20 in MemoryStore and 27 elsewhere. The 37 timeouts mutate progress
+  conditions in cron searches, binary searches, graph evaluation or heap
+  and readiness operations. They remain failures to detect under the
+  configured conservative policy; no timeout was reclassified as killed.
+- Added three reference-adapter regression scenarios for revision and
+  acquisition-counter exhaustion. Test setup accelerates otherwise
+  impractical counters using Reflection while preserving the cursor,
+  eligibility and counter invariants. All operations and assertions
+  after setup use public methods. The final representable values remain
+  usable, failed increments do not change authoritative snapshots,
+  index membership or outbox contents, and preparation of failed-entry
+  quarantine does not commit when the next acquisition overflows.
+- Replayed seven selected mutations of MemoryStore independently
+  (counter conjunction, three sequence changes, two revision guard
+  changes and premature quarantine). All seven were detected without
+  timeout; the original blob was restored. These targeted results are
+  not a replacement for full Infection.
+- The available local PHP 8.4.24 suite contained 157 recovered scenarios
+  plus the three new tests: 160/160 passed with no runtime diagnostics;
+  all 81 available PHP files linted. The tested MemoryStore and
+  CompositionSearch blobs matched main. The complete 176-scenario
+  checkout, Composer, PHPStan, coverage and full Infection are CI gates.
+  No runtime code, dependency, mutation exclusion or quality threshold
+  was changed in this iteration.
