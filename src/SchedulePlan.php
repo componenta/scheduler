@@ -28,7 +28,7 @@ final readonly class SchedulePlan
         if ($next !== null && $next <= $first) {
             throw new InvalidArgumentException('Cursor must advance.');
         }
-        if (!array_is_list($runTimes) || count($runTimes) > Planner::MAX_RUNS) {
+        if (!array_is_list($runTimes)) {
             throw new InvalidArgumentException('Invalid run list.');
         }
         $normalized = [];

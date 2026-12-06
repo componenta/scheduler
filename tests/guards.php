@@ -83,7 +83,7 @@ function guardCases(): array
             foreach ([[1 => at(10)], [10], [at(9)], [at(10), at(10)], [at(11), at(10)], [at(21)]] as $runs) {
                 throws(InvalidArgumentException::class, static fn () => new SchedulePlan($state, at(20), null, $runs));
             }
-            throws(InvalidArgumentException::class, static fn () => new SchedulePlan($state, at(1010), null, array_map(at(...), range(10, 1010))));
+            same(count((new SchedulePlan($state, at(1010), null, array_map(at(...), range(10, 1010))))->runTimes), 1001);
             $full = new SchedulePlan($state, at(1009), at(1010), array_map(at(...), range(10, 1009)));
             same(count($full->runTimes), 1000);
             throws(InvalidArgumentException::class, static fn () => new SchedulePlan($state, at(20), at(11), [at(11)]));

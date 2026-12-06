@@ -450,3 +450,17 @@ target. No thresholds or mutator exclusions were changed.
   the seven planning-failure cases and six new search-limit cases. Source,
   tests, scripts and benchmark syntax checks passed. The full current 189-case
   suite requires its own CI result. No lowered mutation thresholds or exclusions.
+
+## Configurable planning and storage limits
+
+- Three new focused scenarios cover enlarged planning batches, independent
+  adapter ceilings with atomic capacity rejection, and disabled policy/count
+  caps. They failed before implementation. All pass after implementation,
+  including 10,001 registrations, 10,001 retirements and 10,001 staged,
+  claimed and acknowledged occurrences. Tombstones still prevent ID reuse.
+- Local PHP 8.4.24: 168 available scenarios, zero failures or diagnostics;
+  syntax checks passed. Full current 192-case suite requires CI.
+- The default planner and adapter ceilings remain 1,000; all tick requests
+  must be finite positive integers. SchedulePlan validates structural
+  invariants; operational caps belong to Planner and the adapter. No
+  mutation exclusions or lowered thresholds.

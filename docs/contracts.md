@@ -195,6 +195,20 @@ Resource release by application code after a transition cannot roll it back.
 
 ## Planning and commit
 
+`PlanningLimits` owns policy ceilings for due-page and per-task run counts.
+Each ceiling defaults to 1,000 and accepts a positive integer or null (no
+policy ceiling). Planner exposes an immutable policy used by Scheduler for
+argument validation before clock or store calls. The reference adapter
+independently enforces its own policy: an excessive due request throws;
+commit of an otherwise current plan with too many runs returns Capacity.
+Plan values themselves enforce ordering, timestamps, active snapshots and
+cursor progress, not the operational count ceiling. Every call still has
+an explicit positive finite requested size. The staged counter is checked
+for integer exhaustion before committing a plan. The legacy MAX constants
+are default aliases, not universal maxima. Persistent adapters must expose
+and enforce their own practical batch budgets.
+
+
 The default failure policy is `FailFast`, preserving existing behavior.
 `Continue` catches throwables from Planner only and reports them without
 committing that schedule. `PauseFailed` also requires the optional
@@ -345,8 +359,9 @@ Production adapters supporting this profile must implement the administrative
 port with the same transition and identity guarantees, using real transactional
 storage. Delivery still requires an idempotent downstream effect boundary.
 
-The reference store is process-local, count-bounded (defaults 10,000 schedules,
-10,000 tombstones, and 10,000 pending plus failed entries; not a byte budget).
+The reference store is process-local, with configurable count bounds (defaults
+10,000 schedules, 10,000 tombstones, and 10,000 pending plus failed entries;
+not a byte budget). Each cap can be independently disabled with null.
 Active schedules with a non-null cursor have an indexed minimum heap ordered
 by exact UTC seconds and binary task ID. Registration, pause, resume,
 replacement, retirement and commit maintain this derived index in the same

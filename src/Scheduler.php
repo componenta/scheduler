@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Componenta\Scheduler;
 
+use Componenta\Scheduler\Exception\CapacityException;
 use Componenta\Scheduler\Exception\PlanningRecoveryException;
 use Componenta\Scheduler\Exception\ScheduleContractException;
 use Componenta\Scheduler\Internal\Time;
@@ -14,7 +15,8 @@ use Throwable;
 
 final readonly class Scheduler
 {
-    public const MAX_SCHEDULES_PER_TICK = 1000;
+    /** @deprecated Default policy ceiling, not a universal maximum. */
+    public const MAX_SCHEDULES_PER_TICK = PlanningLimits::DEFAULT_MAX_SCHEDULES;
 
     private ?ConditionalPauseStoreInterface $pauseStore;
 
@@ -78,8 +80,8 @@ final readonly class Scheduler
     /** Sample the clock once. Process each due snapshot at most once in this tick. */
     public function tick(int $limit = 100, int $maxRunsPerTask = 100): TickReport
     {
-        if ($limit < 1 || $limit > self::MAX_SCHEDULES_PER_TICK || $maxRunsPerTask < 1 || $maxRunsPerTask > Planner::MAX_RUNS) {
-            throw new InvalidArgumentException('Tick limits must be 1..1000.');
+        if (!$this->planner->limits->acceptsScheduleLimit($limit) || !$this->planner->limits->acceptsRunLimit($maxRunsPerTask)) {
+            throw new InvalidArgumentException('Tick limits exceed the configured positive range.');
         }
         $now = Time::at(Time::second($this->clock->now()));
         $states = $this->store->due($now, $limit);
@@ -117,8 +119,12 @@ final readonly class Scheduler
                 $failures[] = new PlanningFailure($state->task->id, $state->revision, $failure, $paused);
                 continue;
             }
+            $runs = count($plan->runTimes);
+            if ($runs > PHP_INT_MAX - $staged) {
+                throw new CapacityException('Tick staged counter exhausted.');
+            }
             switch ($this->store->commit($plan)) {
-                case CommitResult::Committed: ++$advanced; $staged += count($plan->runTimes); break;
+                case CommitResult::Committed: ++$advanced; $staged += $runs; break;
                 case CommitResult::Conflict: ++$conflicts; break;
                 case CommitResult::Capacity: ++$blocked; break;
             }

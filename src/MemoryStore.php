@@ -35,10 +35,17 @@ final class MemoryStore implements ConditionalPauseStoreInterface, OutboxStoreIn
     public int $scheduleCount { get => count($this->states); }
     public int $retiredCount { get => count($this->retired); }
 
-    public function __construct(private readonly ClockInterface $clock, private readonly int $outboxCapacity = 10000, private readonly int $scheduleCapacity = 10000, private readonly int $retiredCapacity = 10000, private readonly ?int $maxDeliveryAttempts = null)
+    public function __construct(
+        private readonly ClockInterface $clock,
+        private readonly ?int $outboxCapacity = 10000,
+        private readonly ?int $scheduleCapacity = 10000,
+        private readonly ?int $retiredCapacity = 10000,
+        private readonly ?int $maxDeliveryAttempts = null,
+        private readonly PlanningLimits $planningLimits = new PlanningLimits(),
+    )
     {
-        if ($outboxCapacity < 1 || $scheduleCapacity < 1 || $retiredCapacity < 1) {
-            throw new InvalidArgumentException('Store capacities must be positive.');
+        if (($outboxCapacity !== null && $outboxCapacity < 1) || ($scheduleCapacity !== null && $scheduleCapacity < 1) || ($retiredCapacity !== null && $retiredCapacity < 1)) {
+            throw new InvalidArgumentException('Store capacities must be positive or null.');
         }
         if ($maxDeliveryAttempts !== null && $maxDeliveryAttempts < 1) {
             throw new InvalidArgumentException('Delivery attempt limit must be positive.');
@@ -74,7 +81,7 @@ final class MemoryStore implements ConditionalPauseStoreInterface, OutboxStoreIn
         if (isset($this->states[$key]) || array_key_exists($key, $this->retired)) {
             return false;
         }
-        if ($this->scheduleCount >= $this->scheduleCapacity) {
+        if ($this->scheduleCapacity !== null && $this->scheduleCount >= $this->scheduleCapacity) {
             throw new CapacityException('Schedule capacity exhausted.');
         }
         // Each store owns its own immutable snapshots, even if a caller reuses the initial value.
@@ -106,7 +113,7 @@ final class MemoryStore implements ConditionalPauseStoreInterface, OutboxStoreIn
         if ($state === null) {
             return RetirementResult::Missing;
         }
-        if ($this->retiredCount >= $this->retiredCapacity) {
+        if ($this->retiredCapacity !== null && $this->retiredCount >= $this->retiredCapacity) {
             return RetirementResult::Capacity;
         }
         // Retain the old snapshot until after the transition, even if its custom
@@ -136,7 +143,7 @@ final class MemoryStore implements ConditionalPauseStoreInterface, OutboxStoreIn
         if (isset($this->states[$newKey]) || array_key_exists($newKey, $this->retired)) {
             return ReplacementResult::DuplicateId;
         }
-        if ($this->retiredCount >= $this->retiredCapacity) {
+        if ($this->retiredCapacity !== null && $this->retiredCount >= $this->retiredCapacity) {
             return ReplacementResult::Capacity;
         }
         $replacement = new ScheduleState($initial->task, 0, $initial->nextRun);
@@ -180,7 +187,7 @@ final class MemoryStore implements ConditionalPauseStoreInterface, OutboxStoreIn
 
     public function due(DateTimeImmutable $at, int $limit): array
     {
-        if ($limit < 1 || $limit > Scheduler::MAX_SCHEDULES_PER_TICK) {
+        if (!$this->planningLimits->acceptsScheduleLimit($limit)) {
             throw new InvalidArgumentException('Invalid due limit.');
         }
         $now = Time::second($at);
@@ -211,7 +218,9 @@ final class MemoryStore implements ConditionalPauseStoreInterface, OutboxStoreIn
         if ($state === null || $state !== $expected || $state->paused || $state->nextRun === null) {
             return CommitResult::Conflict;
         }
-        if (count($plan->runTimes) > $this->outboxCapacity - $this->pendingCount - $this->failedCount) {
+        $runs = count($plan->runTimes);
+        if (($this->planningLimits->maxRunsPerTask !== null && $runs > $this->planningLimits->maxRunsPerTask) ||
+            ($this->outboxCapacity !== null && $runs > $this->outboxCapacity - $this->pendingCount - $this->failedCount)) {
             return CommitResult::Capacity;
         }
         // Prepare everything fallible before mutation. No user callbacks in the transition.

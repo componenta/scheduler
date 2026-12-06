@@ -228,8 +228,28 @@ authority. A persistent implementation must commit schedule progress and outbox
 rows in the same transaction. The caller must not substitute a separate cache
 write followed by a broker publish.
 
-`Scheduler::tick()` examines at most `limit` due schedules (1..1000), each at
-most once per call, and stages up to `maxRunsPerTask` (1..1000) per schedule.
+`Scheduler::tick()` examines at most `limit` due schedules, each at most
+once per call, and stages up to `maxRunsPerTask` per schedule. Both call
+arguments are positive finite integers (default 100 each). Their policy
+ceilings default to 1,000 each. Select matching custom planning ceilings
+for the planner and reference store:
+
+```php
+$limits = new PlanningLimits(maxSchedulesPerTick: 2_000, maxRunsPerTask: 5_000);
+$store = new MemoryStore($clock, planningLimits: $limits);
+$scheduler = new Scheduler($store, $clock, new Planner($limits));
+$report = $scheduler->tick(limit: 2_000, maxRunsPerTask: 5_000);
+```
+
+`PlanningLimits::unlimited()` removes both policy ceilings, not the
+requirement to choose positive finite batch sizes. The reference store's
+ceilings are independently enforced: an excessive due request throws;
+an oversized current plan returns Capacity without mutation.
+`outboxCapacity`, `scheduleCapacity`, and `retiredCapacity` remain independent
+positive count limits (10,000 each by default); each accepts null to
+disable its count cap. No tombstone eviction or generation reuse is
+introduced. Disabling caps requires a trusted workload and external
+resource controls.
 `TickReport` describes only successfully confirmed state changes. A competing
 commit or full outbox has no effect on that schedule and is counted separately.
 A thrown error aborts the remaining tick by default; earlier confirmed commits remain.
@@ -288,7 +308,8 @@ false without changes; it is not an upsert.
   the target is registered or retired. `Missing`/`Retired` refer to the source.
 
 The reference store retains tombstones for its lifetime (10,000 by default,
-configurable with `retiredCapacity`), separately from the registration capacity.
+configurable with `retiredCapacity`, null means no count cap), separately
+from the registration capacity.
 Tombstones contain only the ID and optional successor ID, not task payloads or
 schedules. There is intentionally no unsafe tombstone eviction or ID reuse.
 Replacement works at full registration capacity because the registered count

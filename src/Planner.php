@@ -12,12 +12,15 @@ use InvalidArgumentException;
 /** Pure planning, with no side effects on stores or dispatchers. */
 final class Planner
 {
-    public const MAX_RUNS = 1000;
+    /** @deprecated Default policy ceiling, not a universal maximum. */
+    public const MAX_RUNS = PlanningLimits::DEFAULT_MAX_RUNS;
+
+    public function __construct(public readonly PlanningLimits $limits = new PlanningLimits()) {}
 
     public function plan(ScheduleState $state, DateTimeImmutable $now, int $limit): SchedulePlan
     {
-        if ($limit < 1 || $limit > self::MAX_RUNS) {
-            throw new InvalidArgumentException('Run limit must be 1..1000.');
+        if (!$this->limits->acceptsRunLimit($limit)) {
+            throw new InvalidArgumentException('Run limit exceeds the configured positive range.');
         }
         $observed = Time::second($now);
         if ($state->paused || $state->nextRun === null || Time::exact($state->nextRun) > $observed) {
