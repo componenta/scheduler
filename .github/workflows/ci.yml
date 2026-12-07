@@ -24,6 +24,7 @@ jobs:
           tools: composer:v2
           coverage: ${{ matrix.os == 'ubuntu-latest' && matrix.php == '8.4' && 'pcov' || 'none' }}
       - run: php tests/run.php
+      - run: php tests/cold-store.php
       - run: composer validate --strict --no-check-lock
       - run: composer install --no-interaction --prefer-dist --no-plugins --no-scripts
       - run: composer test

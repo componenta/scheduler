@@ -10,6 +10,7 @@ use Componenta\Scheduler\Internal\IndexedMinHeap;
 use Componenta\Scheduler\Internal\PendingIndex;
 use Componenta\Scheduler\Internal\PendingOccurrence;
 use Componenta\Scheduler\Internal\Time;
+use Componenta\Scheduler\Internal\WaitingOrderNode;
 use DateTimeImmutable;
 use InvalidArgumentException;
 use Psr\Clock\ClockInterface;
@@ -41,19 +42,26 @@ final class MemoryStore implements ConditionalPauseStoreInterface, PollingOutbox
 
     /** Advisory snapshot; reading it neither samples the clock nor advances leases. */
     public MemoryStoreDiagnostics $diagnostics {
-        get => new MemoryStoreDiagnostics(
-            scheduleCount: $this->scheduleCount,
-            retiredCount: $this->retiredCount,
-            pendingCount: $this->pendingCount,
-            failedCount: $this->failedCount,
-            scheduleCapacity: $this->scheduleCapacity,
-            retiredCapacity: $this->retiredCapacity,
-            outboxCapacity: $this->outboxCapacity,
-            maxSchedulesPerTick: $this->planningLimits->maxSchedulesPerTick,
-            maxRunsPerTask: $this->planningLimits->maxRunsPerTask,
-            leaseClockSampleMicros: $this->leaseClockSample,
-            leaseClockHighWaterMicros: $this->leaseClock,
-        );
+        get {
+            $gc = self::suspendCollection();
+            try {
+                return new MemoryStoreDiagnostics(
+                    scheduleCount: $this->scheduleCount,
+                    retiredCount: $this->retiredCount,
+                    pendingCount: $this->pendingCount,
+                    failedCount: $this->failedCount,
+                    scheduleCapacity: $this->scheduleCapacity,
+                    retiredCapacity: $this->retiredCapacity,
+                    outboxCapacity: $this->outboxCapacity,
+                    maxSchedulesPerTick: $this->planningLimits->maxSchedulesPerTick,
+                    maxRunsPerTask: $this->planningLimits->maxRunsPerTask,
+                    leaseClockSampleMicros: $this->leaseClockSample,
+                    leaseClockHighWaterMicros: $this->leaseClock,
+                );
+            } finally {
+                self::restoreCollection($gc);
+            }
+        }
     }
 
     public function __construct(
@@ -82,6 +90,20 @@ final class MemoryStore implements ConditionalPauseStoreInterface, PollingOutbox
         }
         $this->dueIndex = new IndexedMinHeap();
         $this->pendingIndex = new PendingIndex($maxPromotionsPerClaim);
+        // Resolve every lazily used transition dependency before this authority
+        // becomes available to callers. An application autoloader can execute
+        // arbitrary code even when automatic cycle collection is disabled.
+        foreach ([
+            ScheduleState::class, Time::class, Occurrence::class, PendingOccurrence::class,
+            Delivery::class, FailedOccurrence::class, MemoryStoreDiagnostics::class,
+            RegistrationStatus::class, RetirementResult::class, ReplacementResult::class,
+            CommitResult::class, OutboxPollStatus::class, CapacityException::class,
+            ScheduleContractException::class, WaitingOrderNode::class,
+        ] as $dependency) {
+            if (!class_exists($dependency)) {
+                throw new \LogicException('Missing MemoryStore dependency: ' . $dependency);
+            }
+        }
     }
 
     private function __clone() {}
@@ -107,16 +129,21 @@ final class MemoryStore implements ConditionalPauseStoreInterface, PollingOutbox
     public function register(ScheduleState $initial): bool
     {
         self::validateInitial($initial);
-        $key = self::key($initial->task->id);
-        if (isset($this->states[$key]) || array_key_exists($key, $this->retired)) {
-            return false;
+        $gc = self::suspendCollection();
+        try {
+            $key = self::key($initial->task->id);
+            if (isset($this->states[$key]) || array_key_exists($key, $this->retired)) {
+                return false;
+            }
+            if ($this->scheduleCapacity !== null && $this->scheduleCount >= $this->scheduleCapacity) {
+                throw new CapacityException('Schedule capacity exhausted.');
+            }
+            // Each store owns its own immutable snapshots, even if a caller reuses the initial value.
+            $this->putState($key, new ScheduleState($initial->task, 0, $initial->nextRun));
+            return true;
+        } finally {
+            self::restoreCollection($gc);
         }
-        if ($this->scheduleCapacity !== null && $this->scheduleCount >= $this->scheduleCapacity) {
-            throw new CapacityException('Schedule capacity exhausted.');
-        }
-        // Each store owns its own immutable snapshots, even if a caller reuses the initial value.
-        $this->putState($key, new ScheduleState($initial->task, 0, $initial->nextRun));
-        return true;
     }
 
     public function state(string $taskId): ?ScheduleState
@@ -126,32 +153,45 @@ final class MemoryStore implements ConditionalPauseStoreInterface, PollingOutbox
 
     public function status(string $taskId): RegistrationStatus
     {
-        $key = self::key($taskId);
-        if (isset($this->states[$key])) {
-            return RegistrationStatus::Registered;
+        $gc = self::suspendCollection();
+        try {
+            $key = self::key($taskId);
+            if (isset($this->states[$key])) {
+                return RegistrationStatus::Registered;
+            }
+            return array_key_exists($key, $this->retired) ? RegistrationStatus::Retired : RegistrationStatus::Unknown;
+        } finally {
+            self::restoreCollection($gc);
         }
-        return array_key_exists($key, $this->retired) ? RegistrationStatus::Retired : RegistrationStatus::Unknown;
     }
 
     public function retire(string $taskId): RetirementResult
     {
-        $key = self::key($taskId);
-        if (array_key_exists($key, $this->retired)) {
-            return RetirementResult::AlreadyRetired;
+        $gc = self::suspendCollection();
+        try {
+            $key = self::key($taskId);
+            if (array_key_exists($key, $this->retired)) {
+                return RetirementResult::AlreadyRetired;
+            }
+            $state = $this->states[$key] ?? null;
+            if ($state === null) {
+                return RetirementResult::Missing;
+            }
+            if ($this->retiredCapacity !== null && $this->retiredCount >= $this->retiredCapacity) {
+                return RetirementResult::Capacity;
+            }
+            // Retain the old snapshot until after the transition, even if its custom
+            // schedule releases application resources when the last reference dies.
+            $this->retired[$key] = null;
+            unset($this->states[$key]);
+            $this->dueIndex->remove($key);
+            return RetirementResult::Retired;
+        } finally {
+            self::restoreCollection($gc);
+            // Release the potentially application-owned schedule only after
+            // both the authoritative state and its index are consistent.
+            unset($state);
         }
-        $state = $this->states[$key] ?? null;
-        if ($state === null) {
-            return RetirementResult::Missing;
-        }
-        if ($this->retiredCapacity !== null && $this->retiredCount >= $this->retiredCapacity) {
-            return RetirementResult::Capacity;
-        }
-        // Retain the old snapshot until after the transition, even if its custom
-        // schedule releases application resources when the last reference dies.
-        $this->retired[$key] = null;
-        unset($this->states[$key]);
-        $this->dueIndex->remove($key);
-        return RetirementResult::Retired;
     }
 
     public function replace(string $taskId, ScheduleState $initial): ReplacementResult
@@ -161,28 +201,36 @@ final class MemoryStore implements ConditionalPauseStoreInterface, PollingOutbox
         if ($newId === $taskId) {
             throw new InvalidArgumentException('Replacement requires a new generation ID.');
         }
-        $key = self::key($taskId);
-        $newKey = self::key($newId);
-        if (array_key_exists($key, $this->retired)) {
-            return $this->retired[$key] === $newId ? ReplacementResult::AlreadyReplaced : ReplacementResult::Retired;
+        $gc = self::suspendCollection();
+        try {
+            $key = self::key($taskId);
+            $newKey = self::key($newId);
+            if (array_key_exists($key, $this->retired)) {
+                return $this->retired[$key] === $newId ? ReplacementResult::AlreadyReplaced : ReplacementResult::Retired;
+            }
+            $state = $this->states[$key] ?? null;
+            if ($state === null) {
+                return ReplacementResult::Missing;
+            }
+            if (isset($this->states[$newKey]) || array_key_exists($newKey, $this->retired)) {
+                return ReplacementResult::DuplicateId;
+            }
+            if ($this->retiredCapacity !== null && $this->retiredCount >= $this->retiredCapacity) {
+                return ReplacementResult::Capacity;
+            }
+            $replacement = new ScheduleState($initial->task, 0, $initial->nextRun);
+            // No collaborator calls between writes. Net registered count is unchanged.
+            $this->retired[$key] = $newId;
+            unset($this->states[$key]);
+            $this->dueIndex->remove($key);
+            $this->putState($newKey, $replacement);
+            return ReplacementResult::Replaced;
+        } finally {
+            self::restoreCollection($gc);
+            // Release the potentially application-owned schedule only after
+            // both the authoritative state and its index are consistent.
+            unset($state);
         }
-        $state = $this->states[$key] ?? null;
-        if ($state === null) {
-            return ReplacementResult::Missing;
-        }
-        if (isset($this->states[$newKey]) || array_key_exists($newKey, $this->retired)) {
-            return ReplacementResult::DuplicateId;
-        }
-        if ($this->retiredCapacity !== null && $this->retiredCount >= $this->retiredCapacity) {
-            return ReplacementResult::Capacity;
-        }
-        $replacement = new ScheduleState($initial->task, 0, $initial->nextRun);
-        // No collaborator calls between writes. Net registered count is unchanged.
-        $this->retired[$key] = $newId;
-        unset($this->states[$key]);
-        $this->dueIndex->remove($key);
-        $this->putState($newKey, $replacement);
-        return ReplacementResult::Replaced;
     }
 
     private static function validateInitial(ScheduleState $initial): void
@@ -194,25 +242,35 @@ final class MemoryStore implements ConditionalPauseStoreInterface, PollingOutbox
 
     public function setPaused(string $taskId, bool $paused): bool
     {
-        $key = self::key($taskId);
-        $state = $this->states[$key] ?? null;
-        if ($state === null) {
-            return false;
+        $gc = self::suspendCollection();
+        try {
+            $key = self::key($taskId);
+            $state = $this->states[$key] ?? null;
+            if ($state === null) {
+                return false;
+            }
+            if ($state->paused !== $paused) {
+                $this->putState($key, new ScheduleState($state->task, self::nextRevision($state), $state->nextRun, $paused));
+            }
+            return true;
+        } finally {
+            self::restoreCollection($gc);
         }
-        if ($state->paused !== $paused) {
-            $this->putState($key, new ScheduleState($state->task, self::nextRevision($state), $state->nextRun, $paused));
-        }
-        return true;
     }
 
     public function pauseIfCurrent(ScheduleState $expected): bool
     {
-        $key = self::key($expected->task->id);
-        if (($this->states[$key] ?? null) !== $expected || $expected->paused || $expected->nextRun === null) {
-            return false;
+        $gc = self::suspendCollection();
+        try {
+            $key = self::key($expected->task->id);
+            if (($this->states[$key] ?? null) !== $expected || $expected->paused || $expected->nextRun === null) {
+                return false;
+            }
+            $this->putState($key, new ScheduleState($expected->task, self::nextRevision($expected), $expected->nextRun, true));
+            return true;
+        } finally {
+            self::restoreCollection($gc);
         }
-        $this->putState($key, new ScheduleState($expected->task, self::nextRevision($expected), $expected->nextRun, true));
-        return true;
     }
 
     public function due(DateTimeImmutable $at, int $limit): array
@@ -221,11 +279,16 @@ final class MemoryStore implements ConditionalPauseStoreInterface, PollingOutbox
             throw new InvalidArgumentException('Invalid due limit.');
         }
         $now = Time::second($at);
-        $due = [];
-        foreach ($this->dueIndex->prefix($now, $limit) as $key) {
-            $due[] = $this->states[$key];
+        $gc = self::suspendCollection();
+        try {
+            $due = [];
+            foreach ($this->dueIndex->prefix($now, $limit) as $key) {
+                $due[] = $this->states[$key];
+            }
+            return $due;
+        } finally {
+            self::restoreCollection($gc);
         }
-        return $due;
     }
 
     /** Update the authoritative snapshot and its derived index without callbacks. */
@@ -242,32 +305,37 @@ final class MemoryStore implements ConditionalPauseStoreInterface, PollingOutbox
 
     public function commit(SchedulePlan $plan): CommitResult
     {
-        $expected = $plan->expected;
-        $key = self::key($expected->task->id);
-        $state = $this->states[$key] ?? null;
-        if ($state === null || $state !== $expected || $state->paused || $state->nextRun === null) {
-            return CommitResult::Conflict;
-        }
-        $runs = count($plan->runTimes);
-        if (($this->planningLimits->maxRunsPerTask !== null && $runs > $this->planningLimits->maxRunsPerTask) ||
-            ($this->outboxCapacity !== null && $runs > $this->outboxCapacity - $this->pendingCount - $this->failedCount)) {
-            return CommitResult::Capacity;
-        }
-        // Prepare everything fallible before mutation. No user callbacks in the transition.
-        $next = new ScheduleState($state->task, self::nextRevision($state), $plan->nextRun, false);
-        $staged = [];
-        foreach ($plan->runTimes as $time) {
-            $occurrence = new Occurrence($state->task, $time);
-            if (isset($this->outbox[$occurrence->id]) || isset($this->failed[$occurrence->id]) || isset($staged[$occurrence->id])) {
-                throw new ScheduleContractException('Unexpected duplicate occurrence identity.');
+        $gc = self::suspendCollection();
+        try {
+            $expected = $plan->expected;
+            $key = self::key($expected->task->id);
+            $state = $this->states[$key] ?? null;
+            if ($state === null || $state !== $expected || $state->paused || $state->nextRun === null) {
+                return CommitResult::Conflict;
             }
-            $staged[$occurrence->id] = new PendingOccurrence($occurrence, Time::MIN);
+            $runs = count($plan->runTimes);
+            if (($this->planningLimits->maxRunsPerTask !== null && $runs > $this->planningLimits->maxRunsPerTask) ||
+                ($this->outboxCapacity !== null && $runs > $this->outboxCapacity - $this->pendingCount - $this->failedCount)) {
+                return CommitResult::Capacity;
+            }
+            // Prepare everything fallible before mutation. No user callbacks in the transition.
+            $next = new ScheduleState($state->task, self::nextRevision($state), $plan->nextRun, false);
+            $staged = [];
+            foreach ($plan->runTimes as $time) {
+                $occurrence = new Occurrence($state->task, $time);
+                if (isset($this->outbox[$occurrence->id]) || isset($this->failed[$occurrence->id]) || isset($staged[$occurrence->id])) {
+                    throw new ScheduleContractException('Unexpected duplicate occurrence identity.');
+                }
+                $staged[$occurrence->id] = new PendingOccurrence($occurrence, Time::MIN);
+            }
+            foreach ($staged as $id => $entry) {
+                $this->appendPending($id, $entry);
+            }
+            $this->putState($key, $next);
+            return CommitResult::Committed;
+        } finally {
+            self::restoreCollection($gc);
         }
-        foreach ($staged as $id => $entry) {
-            $this->appendPending($id, $entry);
-        }
-        $this->putState($key, $next);
-        return CommitResult::Committed;
     }
 
     public function claim(int $leaseSeconds): ?Delivery
@@ -281,48 +349,54 @@ final class MemoryStore implements ConditionalPauseStoreInterface, PollingOutbox
         if (!$this->deliveryLimits->acceptsLease($leaseSeconds)) {
             throw new InvalidArgumentException('Lease outside the configured duration range.');
         }
-        $now = $this->observeLeaseClock();
-        $exhausted = [];
-        foreach ($this->pendingIndex->eligible($now) as $id) {
-            $entry = $this->outbox[$id];
-            if ($this->maxDeliveryAttempts !== null && $entry->attempts >= $this->maxDeliveryAttempts) {
-                // Stop before preparing another exhausted item. A fresh entry
-                // immediately following a full batch can still be acquired.
-                if ($this->maxQuarantinesPerClaim !== null && count($exhausted) >= $this->maxQuarantinesPerClaim) {
-                    break;
+        $sample = Time::microseconds($this->clock->now());
+        $gc = self::suspendCollection();
+        try {
+            $now = $this->observeLeaseClock($sample);
+            $exhausted = [];
+            foreach ($this->pendingIndex->eligible($now) as $id) {
+                $entry = $this->outbox[$id];
+                if ($this->maxDeliveryAttempts !== null && $entry->attempts >= $this->maxDeliveryAttempts) {
+                    // Stop before preparing another exhausted item. A fresh entry
+                    // immediately following a full batch can still be acquired.
+                    if ($this->maxQuarantinesPerClaim !== null && count($exhausted) >= $this->maxQuarantinesPerClaim) {
+                        break;
+                    }
+                    // The last acquisition token stays available after release but
+                    // without a live deadline it grants no authority. Derive a distinct
+                    // failure generation so stale administrative requests cannot settle
+                    // a later failure after redrive.
+                    $token = $entry->token ?? throw new ScheduleContractException('Exhausted occurrence has no acquisition token.');
+                    $exhausted[$id] = new FailedOccurrence(
+                        $entry->occurrence,
+                        hash('sha256', "componenta-scheduler:failure:v1\0" . $token),
+                        $entry->attempts,
+                        Time::atMicroseconds($now),
+                    );
+                    continue;
                 }
-                // The last acquisition token stays available after release but
-                // without a live deadline it grants no authority. Derive a distinct
-                // failure generation so stale administrative requests cannot settle
-                // a later failure after redrive.
-                $token = $entry->token ?? throw new ScheduleContractException('Exhausted occurrence has no acquisition token.');
-                $exhausted[$id] = new FailedOccurrence(
-                    $entry->occurrence,
-                    hash('sha256', "componenta-scheduler:failure:v1\0" . $token),
-                    $entry->attempts,
-                    Time::atMicroseconds($now),
-                );
-                continue;
+                $until = self::deadline($now, $leaseSeconds);
+                if ($this->claimSequence === PHP_INT_MAX || $entry->attempts === PHP_INT_MAX) {
+                    throw new CapacityException('Claim sequence or attempt counter exhausted.');
+                }
+                $sequence = $this->claimSequence + 1;
+                $token = bin2hex(random_bytes(16)) . ':' . $sequence;
+                $attempt = $entry->attempts + 1;
+                $delivery = new Delivery($entry->occurrence, $token, Time::atMicroseconds($until), $attempt);
+                $claimed = new PendingOccurrence($entry->occurrence, $entry->availableAt, $token, $until, $attempt);
+                // Commit prepared maintenance only after all fallible claim preparation.
+                $this->quarantine($exhausted);
+                // Rotate the acquired item behind other pending entries. A poison
+                // occurrence cannot indefinitely monopolize a finite eligible set.
+                $this->appendPending($id, $claimed);
+                $this->claimSequence = $sequence;
+                return $delivery;
             }
-            $until = self::deadline($now, $leaseSeconds);
-            if ($this->claimSequence === PHP_INT_MAX || $entry->attempts === PHP_INT_MAX) {
-                throw new CapacityException('Claim sequence or attempt counter exhausted.');
-            }
-            $sequence = $this->claimSequence + 1;
-            $token = bin2hex(random_bytes(16)) . ':' . $sequence;
-            $attempt = $entry->attempts + 1;
-            $delivery = new Delivery($entry->occurrence, $token, Time::atMicroseconds($until), $attempt);
-            $claimed = new PendingOccurrence($entry->occurrence, $entry->availableAt, $token, $until, $attempt);
-            // Commit prepared maintenance only after all fallible claim preparation.
             $this->quarantine($exhausted);
-            // Rotate the acquired item behind other pending entries. A poison
-            // occurrence cannot indefinitely monopolize a finite eligible set.
-            $this->appendPending($id, $claimed);
-            $this->claimSequence = $sequence;
-            return $delivery;
+            return $exhausted === [] ? OutboxPollStatus::Idle : OutboxPollStatus::MaintenancePerformed;
+        } finally {
+            self::restoreCollection($gc);
         }
-        $this->quarantine($exhausted);
-        return $exhausted === [] ? OutboxPollStatus::Idle : OutboxPollStatus::MaintenancePerformed;
     }
 
     /** @param array<string, FailedOccurrence> $exhausted */
@@ -370,56 +444,71 @@ final class MemoryStore implements ConditionalPauseStoreInterface, PollingOutbox
         if ($limit < 1 || $limit > 1000) {
             throw new InvalidArgumentException('Invalid failure page limit.');
         }
-        if ($this->failureOrder === null) {
-            $ids = array_keys($this->failed);
-            sort($ids, SORT_STRING);
-            $this->failureOrder = $ids;
-        }
-        $ids = $this->failureOrder;
-        $low = 0;
-        if ($afterId !== null) {
-            // Upper bound also accepts cursors which are not stored IDs.
-            $high = count($ids);
-            while ($low < $high) {
-                $mid = $low + intdiv($high - $low, 2);
-                if (strcmp($ids[$mid], $afterId) <= 0) {
-                    $low = $mid + 1;
-                } else {
-                    $high = $mid;
+        $gc = self::suspendCollection();
+        try {
+            if ($this->failureOrder === null) {
+                $ids = array_keys($this->failed);
+                sort($ids, SORT_STRING);
+                $this->failureOrder = $ids;
+            }
+            $ids = $this->failureOrder;
+            $low = 0;
+            if ($afterId !== null) {
+                // Upper bound also accepts cursors which are not stored IDs.
+                $high = count($ids);
+                while ($low < $high) {
+                    $mid = $low + intdiv($high - $low, 2);
+                    if (strcmp($ids[$mid], $afterId) <= 0) {
+                        $low = $mid + 1;
+                    } else {
+                        $high = $mid;
+                    }
                 }
             }
+            $page = [];
+            foreach (array_slice($ids, $low, $limit) as $id) {
+                $page[] = $this->failed[$id];
+            }
+            return $page;
+        } finally {
+            self::restoreCollection($gc);
         }
-        $page = [];
-        foreach (array_slice($ids, $low, $limit) as $id) {
-            $page[] = $this->failed[$id];
-        }
-        return $page;
     }
 
     public function redrive(FailedOccurrence $failure): bool
     {
-        $id = $failure->occurrence->id;
-        $stored = $this->failed[$id] ?? null;
-        if ($stored === null || $stored->failureId !== $failure->failureId) {
-            return false;
+        $gc = self::suspendCollection();
+        try {
+            $id = $failure->occurrence->id;
+            $stored = $this->failed[$id] ?? null;
+            if ($stored === null || $stored->failureId !== $failure->failureId) {
+                return false;
+            }
+            $entry = new PendingOccurrence($stored->occurrence, Time::MIN);
+            unset($this->failed[$id]);
+            $this->failureOrder = null;
+            $this->appendPending($id, $entry);
+            return true;
+        } finally {
+            self::restoreCollection($gc);
         }
-        $entry = new PendingOccurrence($stored->occurrence, Time::MIN);
-        unset($this->failed[$id]);
-        $this->failureOrder = null;
-        $this->appendPending($id, $entry);
-        return true;
     }
 
     public function discard(FailedOccurrence $failure): bool
     {
-        $id = $failure->occurrence->id;
-        $stored = $this->failed[$id] ?? null;
-        if ($stored === null || $stored->failureId !== $failure->failureId) {
-            return false;
+        $gc = self::suspendCollection();
+        try {
+            $id = $failure->occurrence->id;
+            $stored = $this->failed[$id] ?? null;
+            if ($stored === null || $stored->failureId !== $failure->failureId) {
+                return false;
+            }
+            unset($this->failed[$id]);
+            $this->failureOrder = null;
+            return true;
+        } finally {
+            self::restoreCollection($gc);
         }
-        unset($this->failed[$id]);
-        $this->failureOrder = null;
-        return true;
     }
 
     public function renew(Delivery $delivery, int $leaseSeconds): ?Delivery
@@ -427,30 +516,42 @@ final class MemoryStore implements ConditionalPauseStoreInterface, PollingOutbox
         if (!$this->deliveryLimits->acceptsLease($leaseSeconds)) {
             throw new InvalidArgumentException('Lease outside the configured duration range.');
         }
-        $now = $this->observeLeaseClock();
-        $id = $delivery->occurrence->id;
-        $entry = $this->outbox[$id] ?? null;
-        if ($entry === null || $entry->token === null || $entry->leaseUntil === null || !self::owns($entry, $delivery, $now)) {
-            return null;
+        $sample = Time::microseconds($this->clock->now());
+        $gc = self::suspendCollection();
+        try {
+            $now = $this->observeLeaseClock($sample);
+            $id = $delivery->occurrence->id;
+            $entry = $this->outbox[$id] ?? null;
+            if ($entry === null || $entry->token === null || $entry->leaseUntil === null || !self::owns($entry, $delivery, $now)) {
+                return null;
+            }
+            $until = max($entry->leaseUntil, self::deadline($now, $leaseSeconds));
+            $renewed = new Delivery($entry->occurrence, $entry->token, Time::atMicroseconds($until), $entry->attempts);
+            if ($until !== $entry->leaseUntil) {
+                $this->updatePending($id, new PendingOccurrence($entry->occurrence, $entry->availableAt, $entry->token, $until, $entry->attempts));
+            }
+            return $renewed;
+        } finally {
+            self::restoreCollection($gc);
         }
-        $until = max($entry->leaseUntil, self::deadline($now, $leaseSeconds));
-        $renewed = new Delivery($entry->occurrence, $entry->token, Time::atMicroseconds($until), $entry->attempts);
-        if ($until !== $entry->leaseUntil) {
-            $this->updatePending($id, new PendingOccurrence($entry->occurrence, $entry->availableAt, $entry->token, $until, $entry->attempts));
-        }
-        return $renewed;
     }
 
     public function acknowledge(Delivery $delivery): bool
     {
-        $now = $this->observeLeaseClock();
-        $id = $delivery->occurrence->id;
-        $entry = $this->outbox[$id] ?? null;
-        if (!self::owns($entry, $delivery, $now)) {
-            return false;
+        $sample = Time::microseconds($this->clock->now());
+        $gc = self::suspendCollection();
+        try {
+            $now = $this->observeLeaseClock($sample);
+            $id = $delivery->occurrence->id;
+            $entry = $this->outbox[$id] ?? null;
+            if (!self::owns($entry, $delivery, $now)) {
+                return false;
+            }
+            $this->removePending($id);
+            return true;
+        } finally {
+            self::restoreCollection($gc);
         }
-        $this->removePending($id);
-        return true;
     }
 
     public function release(Delivery $delivery, int $delaySeconds = 0): bool
@@ -458,14 +559,20 @@ final class MemoryStore implements ConditionalPauseStoreInterface, PollingOutbox
         if (!$this->deliveryLimits->acceptsDelay($delaySeconds)) {
             throw new InvalidArgumentException('Delay outside the configured duration range.');
         }
-        $now = $this->observeLeaseClock();
-        $id = $delivery->occurrence->id;
-        $entry = $this->outbox[$id] ?? null;
-        if ($entry === null || !self::owns($entry, $delivery, $now)) {
-            return false;
+        $sample = Time::microseconds($this->clock->now());
+        $gc = self::suspendCollection();
+        try {
+            $now = $this->observeLeaseClock($sample);
+            $id = $delivery->occurrence->id;
+            $entry = $this->outbox[$id] ?? null;
+            if ($entry === null || !self::owns($entry, $delivery, $now)) {
+                return false;
+            }
+            $this->updatePending($id, new PendingOccurrence($entry->occurrence, self::deadline($now, $delaySeconds), token: $entry->token, attempts: $entry->attempts));
+            return true;
+        } finally {
+            self::restoreCollection($gc);
         }
-        $this->updatePending($id, new PendingOccurrence($entry->occurrence, self::deadline($now, $delaySeconds), token: $entry->token, attempts: $entry->attempts));
-        return true;
     }
 
     private static function owns(?PendingOccurrence $entry, Delivery $delivery, int $now): bool
@@ -473,13 +580,35 @@ final class MemoryStore implements ConditionalPauseStoreInterface, PollingOutbox
         return $entry !== null && $entry->token !== null && $entry->token === $delivery->token && $entry->leaseUntil !== null && $entry->leaseUntil > $now;
     }
 
-    private function observeLeaseClock(): int
+    private function observeLeaseClock(int $sample): int
     {
+        // The injected clock was sampled outside the critical section. A
+        // reentrant clock may have advanced the high-water mark in the meantime.
         // Never allow an observed expiry to be undone by wall-clock rollback.
-        // Call the injected clock before looking at mutable entries (including reentry).
-        $sample = Time::microseconds($this->clock->now());
         $this->leaseClockSample = $sample;
         return $this->leaseClock = max($this->leaseClock, $sample);
+    }
+
+    /**
+     * Suppress automatic cycle collection only while reading or changing related
+     * authoritative structures. Otherwise PHP can invoke an unrelated object's
+     * destructor between a revision/token check and the final indexed write.
+     * No user callbacks, lazy autoloading or Fiber suspension belong inside.
+     */
+    private static function suspendCollection(): bool
+    {
+        $enabled = \gc_enabled();
+        if ($enabled) {
+            \gc_disable();
+        }
+        return $enabled;
+    }
+
+    private static function restoreCollection(bool $enabled): void
+    {
+        if ($enabled) {
+            \gc_enable();
+        }
     }
 
     private static function deadline(int $now, int $seconds): int

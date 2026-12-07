@@ -488,6 +488,38 @@ process kill after downstream acceptance and before acknowledgement. Verify no
 loss, and verify that deduplication occurs at the actual business effect boundary.
 In-memory tests cannot establish any database, broker or distributed guarantee.
 
+## Process-local transition isolation
+
+PHP can invoke application destructors automatically during cycle collection,
+even when a storage method does not explicitly call user code. Lazy class
+autoloading is another callback boundary. MemoryStore resolves its transition
+dependencies during construction, before the live authority is returned.
+
+Each compound authoritative observation or transition temporarily suppresses
+automatic cycle collection, from before the first related state/index read
+through the final mutation or snapshot construction. It restores the caller's
+prior collection setting in a finally block, including on early return and
+exception. It does not explicitly collect cycles or leave collection disabled
+between operations. Single-map lookups and individual counts do not need a
+compound critical section.
+
+The injected clock is sampled and normalized outside this section; a clock
+callback may reenter the store or suspend a Fiber. The validated sample is
+merged with the current lease high-water mark inside the section, so an
+intervening operation cannot make lease time decrease. A retired or replaced
+schedule remains referenced until the transition and GC restoration complete.
+Any last-reference destructor then observes the completed transition. A
+throwing application destructor after a successful transition does not undo
+the transition.
+
+These are synchronous, process-local guarantees. The section must never call
+application code, invoke explicit cycle collection, or suspend a Fiber.
+Calling this authority from asynchronous signal handlers or instrumenting
+internal operations with reentrant hooks is unsupported. This is not a
+cross-thread/process lock or a transactional memory allocator. Automatic
+collection can be deferred for the duration of a batch, so applications should
+keep batches finite and proportionate to available memory.
+
 ## Reference store diagnostics
 
 `MemoryStore::$diagnostics` returns a new immutable advisory snapshot, without

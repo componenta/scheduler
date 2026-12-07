@@ -72,6 +72,14 @@ for ($i = 0; $i < 100; ++$i) {
 The demonstration callback prints a value; it is not a durable queue or an
 idempotent business handler. The store is intentionally kept alive across ticks.
 
+MemoryStore protects compound state/index operations from reentry through
+PHP's automatic cycle collection and lazy class autoloading. The previous
+GC setting is restored even on exceptions. Injected clocks run outside
+the protected region; retired/replaced schedules are released only after
+the transition completes. This is synchronous process-local isolation,
+not a cross-process lock. Do not call a live store from asynchronous signal
+handlers; keep batches proportionate to memory.
+
 ## Schedules
 
 | Type | Meaning |
