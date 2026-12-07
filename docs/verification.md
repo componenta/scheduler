@@ -876,3 +876,32 @@ target. No thresholds or mutator exclusions were changed.
   This is focused sensitivity evidence, not a new complete MSI measurement.
   No scheduler runtime implementation, dependency, profile capacity,
   mutator exclusion or threshold is changed.
+
+
+## Detailed polling adapter profile
+
+- Commit 99c505c0b0592c697b6baf851e722cd3c14acba7 passed
+  [CI run 47921626568](https://github.com/componenta/scheduler/actions/runs/47921626568):
+  279 cases, zero failures or diagnostics, three platforms, cold-autoload
+  regression, PHPStan max, 18 benchmark smoke subjects and 1623/1634
+  executable lines (99.3268%).
+- [Infection run 47921626513](https://github.com/componenta/scheduler/actions/runs/47921626513)
+  passed both unchanged gates: 3397 generated, 3057 killed by tests,
+  280 escaped, 11 uncovered, 4 errors, 45 timeouts. Based on these counts,
+  overall MSI is 90.11%, covered-code MSI 90.40%; the strictly test-killed
+  fraction is 89.99% (rounded to two decimal places).
+- Recovered all 66 PHP source files from the exact successful coverage
+  artifact and verified their sorted Git blob-SHA/path manifest digest
+  (cebf73444e959e1e) against the published tree. All 66 passed PHP 8.4.24 lint.
+- Added the optional one-quarantine-per-poll conformance profile. It tests
+  mixed legacy/detailed acquisition, delay/expiry boundaries, bounded
+  maintenance classification, metadata, token uniqueness through redrive,
+  and invalid leases. The two positive traces pass on the real MemoryStore
+  with unlimited readiness promotion and budgets 1 and 7 (6 executions).
+  All 53 intentionally faulty adapter responses were rejected with the
+  expected diagnostic; all 51 existing profile executions across the
+  same three promotion configurations passed.
+- Focused verification used PHP 8.4.24 with equivalent local fixture helpers;
+  full repository PHPUnit, PHPStan and Infection are delegated to CI.
+  Only portable acceptance helpers, tests and documentation change. No
+  scheduling or outbox runtime behavior, dependency or quality gate changes.

@@ -21,6 +21,8 @@ use Componenta\Scheduler\IntervalSchedule;
 use Componenta\Scheduler\MissedRunPolicy;
 use Componenta\Scheduler\Occurrence;
 use Componenta\Scheduler\OnceSchedule;
+use Componenta\Scheduler\OutboxPollStatus;
+use Componenta\Scheduler\PollingOutboxStoreInterface;
 use Componenta\Scheduler\Planner;
 use Componenta\Scheduler\RegistrationStatus;
 use Componenta\Scheduler\ReplacementResult;
@@ -371,6 +373,107 @@ final class StoreConformance
                 self::check($f->outbox->claim(5) === null && $admin->failure($expected->id) === null, 'Acknowledged final acquisition reappeared.');
             },
         ]);
+    }
+
+    /**
+     * Optional detailed-poll profile: two attempts per delivery cycle, two
+     * registration/outbox slots, one quarantine per poll, administrative port,
+     * and eager acquisition of non-exhausted eligible work in quiescence.
+     * @param callable(): StoreFixture $fresh
+     * @return array<string, Closure(): void>
+     */
+    public static function pollingCases(callable $fresh): array
+    {
+        return self::bind($fresh, [
+            'store: detailed and legacy acquisition share lease and delay authority' => static function (StoreFixture $f): void {
+                $outbox = self::pollingPort($f);
+                $admin = $f->failures ?? throw new RuntimeException('Missing failure capability.');
+                self::check($outbox->poll(5) === OutboxPollStatus::Idle, 'Empty detailed poll was not idle.');
+                $expected = self::stage($f, 'poll-live');
+                self::reject(static fn () => $outbox->poll(0));
+                self::reject(static fn () => $outbox->poll(604801));
+                $first = self::pollDelivery($outbox, 5);
+                self::check($first->attempt === 1 && $first->leaseUntil == self::at(5) && self::sameOccurrence($first->occurrence, $expected), 'Incorrect detailed acquisition.');
+                self::check($outbox->claim(5) === null, 'Legacy claim bypassed a detailed lease.');
+                self::check($outbox->poll(5) === OutboxPollStatus::Idle, 'Live detailed lease did not yield idle.');
+                self::check($outbox->release($first, 2), 'Detailed acquisition could not release.');
+                $f->setTime(self::at(1, 999999));
+                self::check($outbox->poll(5) === OutboxPollStatus::Idle, 'Detailed poll bypassed release delay.');
+                $f->setTime(self::at(2));
+                $last = self::claim($f, 5);
+                self::check($last->attempt === 2 && $last->token !== $first->token && $last->leaseUntil == self::at(7) && self::sameOccurrence($last->occurrence, $expected), 'Legacy reacquisition changed detailed lease identity.');
+                self::rejectAcquisitions($f, [$first]);
+                $f->setTime(self::at(6, 999999));
+                self::check($outbox->poll(5) === OutboxPollStatus::Idle && $admin->failure($expected->id) === null, 'Final live lease was acquired or quarantined early.');
+                self::check($outbox->acknowledge($last), 'Final legacy acquisition could not acknowledge.');
+                $f->setTime(self::at(7));
+                self::check($outbox->poll(5) === OutboxPollStatus::Idle && $admin->failure($expected->id) === null, 'Acknowledged detailed work reappeared.');
+            },
+            'store: detailed maintenance reports each bounded quarantine and legacy claim remains nullable' => static function (StoreFixture $f): void {
+                $outbox = self::pollingPort($f);
+                $admin = $f->failures ?? throw new RuntimeException('Missing failure capability.');
+                $left = self::stage($f, 'poll-a');
+                $right = self::stage($f, 'poll-b');
+                $expected = [$left->id => $left, $right->id => $right];
+                $tokens = [];
+                for ($attempt = 1; $attempt <= 2; ++$attempt) {
+                    $remaining = $expected;
+                    for ($i = 0; $i < 2; ++$i) {
+                        $delivery = self::pollDelivery($outbox, 5);
+                        $id = $delivery->occurrence->id;
+                        $run = $remaining[$id] ?? null;
+                        self::check($run !== null && self::sameOccurrence($delivery->occurrence, $run) && $delivery->attempt === $attempt && $delivery->leaseUntil == self::at(5 * $attempt), 'Detailed acquisition lost or duplicated work.');
+                        self::check(!isset($tokens[$delivery->token]), 'Detailed acquisition reused a token.');
+                        $tokens[$delivery->token] = true;
+                        unset($remaining[$id]);
+                    }
+                    self::check($outbox->poll(5) === OutboxPollStatus::Idle && $admin->failures() === [], 'Detailed poll settled a live acquisition.');
+                    $f->setTime(self::at(5 * $attempt));
+                }
+                $records = [];
+                for ($count = 1; $count <= 2; ++$count) {
+                    self::check($outbox->poll(5) === OutboxPollStatus::MaintenancePerformed, 'Exhausted detailed poll did not report maintenance.');
+                    $records = $admin->failures();
+                    self::check(count($records) === $count, 'Detailed poll exceeded or missed its quarantine budget.');
+                    foreach ($records as $record) {
+                        $run = $expected[$record->occurrence->id] ?? null;
+                        self::check($run !== null && self::sameOccurrence($record->occurrence, $run) && $record->attempts === 2 && $record->failedAt == self::at(10), 'Detailed quarantine changed occurrence metadata.');
+                    }
+                }
+                self::check($records[0]->occurrence->id !== $records[1]->occurrence->id, 'Detailed quarantine duplicated a record.');
+                self::check($outbox->poll(5) === OutboxPollStatus::Idle, 'Completed maintenance did not become idle.');
+                $old = $records[0];
+                self::check($admin->redrive($old), 'Detailed quarantine could not redrive.');
+                $first = self::claim($f, 5);
+                self::check($first->attempt === 1 && !isset($tokens[$first->token]) && $first->leaseUntil == self::at(15) && self::sameOccurrence($first->occurrence, $old->occurrence), 'Legacy claim did not recover detailed quarantine.');
+                $tokens[$first->token] = true;
+                self::check($outbox->release($first), 'Redriven legacy acquisition could not release.');
+                $last = self::pollDelivery($outbox, 5);
+                self::check($last->attempt === 2 && !isset($tokens[$last->token]) && $last->leaseUntil == self::at(15) && self::sameOccurrence($last->occurrence, $old->occurrence), 'Redriven detailed acquisition changed identity.');
+                self::check($outbox->release($last), 'Redriven final acquisition could not release.');
+                self::check($outbox->claim(5) === null, 'Legacy claim returned an exhausted occurrence.');
+                $new = $admin->failure($old->occurrence->id) ?? throw new RuntimeException('Legacy claim did not perform maintenance.');
+                self::check($new->failureId !== $old->failureId && $new->attempts === 2 && self::sameOccurrence($new->occurrence, $old->occurrence) && $new->failedAt == self::at(10), 'Legacy maintenance changed failure identity.');
+                self::check($outbox->poll(5) === OutboxPollStatus::Idle, 'Legacy maintenance left eligible work.');
+            },
+        ]);
+    }
+
+    private static function pollingPort(StoreFixture $f): PollingOutboxStoreInterface
+    {
+        if (!$f->outbox instanceof PollingOutboxStoreInterface) {
+            throw new RuntimeException('Missing detailed polling capability.');
+        }
+        return $f->outbox;
+    }
+
+    private static function pollDelivery(PollingOutboxStoreInterface $outbox, int $seconds): Delivery
+    {
+        $result = $outbox->poll($seconds);
+        if (!$result instanceof Delivery) {
+            throw new RuntimeException('Expected an available detailed acquisition.');
+        }
+        return $result;
     }
 
     /**

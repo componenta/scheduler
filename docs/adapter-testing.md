@@ -21,6 +21,24 @@ concurrent writers or a bounded maintenance-only poll needs separate tests.
 | `StoreConformance::boundedCases($fresh)` | Exactly 2 attempts per delivery cycle, room for 2 registrations and occurrences, administrative port exposed; both exhausted eligible records must be quarantinable in one poll. |
 | `StoreConformance::capacityCases($fresh)` | Exactly 1 outbox slot and 1 tombstone slot, at least 2 registrations, at least 3 attempts (or unlimited). |
 | `StoreConformance::conditionalPauseCases($fresh)` | Conditional pause capability, at least 2 registration and outbox slots and 1 tombstone; a second independent authority can be created within the same case. |
+| `StoreConformance::pollingCases($fresh)` | Detailed polling and administrative capabilities, exactly 2 delivery attempts, 1 quarantine per poll, room for 2 registrations and occurrences, default lease/delay limits and eager acquisition of non-exhausted eligible work in quiescence. |
+
+The optional detailed polling profile checks both `PollingOutboxStoreInterface::poll()`
+and the inherited `claim()` against the same authority. A live lease and a
+delayed release are not idle maintenance; neither path may acquire or
+quarantine them prematurely. The final live attempt can still acknowledge.
+For two simultaneously exhausted entries with a one-entry quarantine budget,
+each poll must report `MaintenancePerformed` and retain exactly one new
+failure, then report `Idle` when no eligible work remains. Redrive through
+both acquisition methods must retain occurrence identity and use fresh tokens;
+a legacy null claim must still perform its configured maintenance.
+Invalid lease durations are rejected before acquiring work.
+Use this profile only with the stated fixture configuration. It does not impose
+a universal quarantine limit or selection order, or require other adapters
+with additional maintenance phases to use this eager profile. Run the core,
+bounded (with its separate fixture configuration) and other applicable
+profiles as well. This profile does not test concurrent polling or persistence.
+
 
 The optional `StoreConformance::calendarCases($fresh)` profile requires one
 registration, six outbox slots and a six-run batch. Run it for adapters that
