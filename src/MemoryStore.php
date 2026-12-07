@@ -32,11 +32,29 @@ final class MemoryStore implements ConditionalPauseStoreInterface, PollingOutbox
     /** @var list<string>|null Derived binary-ordered keys; invalidated on membership changes. */
     private ?array $failureOrder = null;
     private int $leaseClock = 0;
+    private ?int $leaseClockSample = null;
     private int $claimSequence = 0;
     public int $pendingCount { get => count($this->outbox); }
     public int $failedCount { get => count($this->failed); }
     public int $scheduleCount { get => count($this->states); }
     public int $retiredCount { get => count($this->retired); }
+
+    /** Advisory snapshot; reading it neither samples the clock nor advances leases. */
+    public MemoryStoreDiagnostics $diagnostics {
+        get => new MemoryStoreDiagnostics(
+            scheduleCount: $this->scheduleCount,
+            retiredCount: $this->retiredCount,
+            pendingCount: $this->pendingCount,
+            failedCount: $this->failedCount,
+            scheduleCapacity: $this->scheduleCapacity,
+            retiredCapacity: $this->retiredCapacity,
+            outboxCapacity: $this->outboxCapacity,
+            maxSchedulesPerTick: $this->planningLimits->maxSchedulesPerTick,
+            maxRunsPerTask: $this->planningLimits->maxRunsPerTask,
+            leaseClockSampleMicros: $this->leaseClockSample,
+            leaseClockHighWaterMicros: $this->leaseClock,
+        );
+    }
 
     public function __construct(
         private readonly ClockInterface $clock,
@@ -460,6 +478,7 @@ final class MemoryStore implements ConditionalPauseStoreInterface, PollingOutbox
         // Never allow an observed expiry to be undone by wall-clock rollback.
         // Call the injected clock before looking at mutable entries (including reentry).
         $sample = Time::microseconds($this->clock->now());
+        $this->leaseClockSample = $sample;
         return $this->leaseClock = max($this->leaseClock, $sample);
     }
 

@@ -486,6 +486,20 @@ There are no stored exception messages, traces or arbitrary diagnostics.
   do. Monitor both `pendingCount` and `failedCount`; a full store applies
   backpressure rather than silently deleting work.
 
+`$store->diagnostics` provides an immutable, advisory MemoryStore snapshot of
+configured capacities, registered/retired/pending/failed counts, free slots and
+store planning limits. Unlimited capacities are represented by null free-slot
+counts. It also exposes the last valid lease clock sample, the effective
+high-water instant, and their lag in exact microseconds. A positive lag signals
+that the sampled clock is behind its previously observed maximum. All clock
+fields are null before the first valid lease observation. Reading diagnostics
+never calls the injected clock, promotes entries, reserves capacity or changes
+ownership. Do not reset the high-water mark to recover from a clock anomaly:
+that could restore expired authority. Diagnose and correct the clock source;
+monitor until it catches up or follow an application-owned recovery procedure.
+A diagnostic snapshot alone cannot detect an isolated forward jump or guarantee
+that a later operation will fit.
+
 The bound applies per delivery cycle; an explicit redrive starts a new one.
 A limited store requires continued polling and operator recovery of exhausted
 work. With `maxDeliveryAttempts: null`, the default behavior is unchanged.

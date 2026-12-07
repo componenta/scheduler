@@ -488,6 +488,27 @@ process kill after downstream acceptance and before acknowledgement. Verify no
 loss, and verify that deduplication occurs at the actual business effect boundary.
 In-memory tests cannot establish any database, broker or distributed guarantee.
 
+## Reference store diagnostics
+
+`MemoryStore::$diagnostics` returns a new immutable advisory snapshot, without
+calling the clock, changing indexes, acquiring ownership or performing writes.
+Free schedule and retirement slots are their independent configured capacities
+minus retained counts; free outbox slots subtract both pending and failed
+entries. Null denotes an unbounded configured capacity, not infinite physical
+memory. Store due-page and per-task planning ceilings are reported separately.
+An observed capacity is not a reservation, and cannot prove the reason for a
+previous rejection after intervening operations.
+
+The lease-clock sample is the last successfully normalized clock observation,
+including a valid sample from a poll that did not acquire work. The effective
+high-water instant never decreases. `leaseClockLagMicroseconds` is their exact
+nonnegative difference; all three fields are null before the first valid
+sample. Invalid clock values do not change this observation. A valid sample
+may advance the high-water mark even when the subsequent operation fails.
+A positive lag exposes rollback (including correction after a forward jump)
+without undoing expiry or changing lease policy. This is diagnostic only:
+it does not detect every clock anomaly or introduce an automatic reset.
+
 ## Initial scope exclusions
 
 Tombstone compaction or reuse, cancellation of already staged work,

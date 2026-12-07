@@ -49,6 +49,7 @@ require_once __DIR__ . '/mutation-conditional-pause-faults.php';
 require_once __DIR__ . '/mutation-conformance-exact-boundaries.php';
 require_once __DIR__ . '/conformance-calendar.php';
 require_once __DIR__ . '/mutation-aggregate-planning-budget.php';
+require_once __DIR__ . '/mutation-store-diagnostics.php';
 
 /**
  * @param array<string, Closure(): void> ...$groups
@@ -74,5 +75,5 @@ function mergeCases(array ...$groups): array
 /** @return non-empty-array<string, Closure(): void> */
 function suiteCases(): array
 {
-    return mergeCases(cases(), oracleCases(), lifecycleCases(), scheduleCases(), dstCases(), exclusionCases(), deliveryCases(), failureCases(), publicationCases(), indexCases(), outboxIndexCases(), conformanceCases(), guardCases(), mutationBoundaryCases(), conformanceFaultCases(), calendarOracleCases(), mutationAuditCases(), mutationRecoveryCases(), compositeGraphCases(), mixedGraphCases(), compositionLimitCases(), overflowCases(), planningFailureCases(), searchLimitCases(), planningLimitCases(), deliveryLimitCases(), cronLimitCases(), conditionalPauseConformanceCases(), policyInteractionCases(), failurePaginationCases(), quarantineBudgetCases(), promotionBudgetCases(), promotionProgressCases(), promotionEquivalenceCases(), policyBoundaryCases(), boundedRecoveryModelCases(), capacityRecoveryCases(), detailedPollCases(), conditionalPauseFaultCases(), conformanceExactBoundaryCases(), calendarConformanceCases(), aggregatePlanningBudgetCases());
+    return mergeCases(cases(), oracleCases(), lifecycleCases(), scheduleCases(), dstCases(), exclusionCases(), deliveryCases(), failureCases(), publicationCases(), indexCases(), outboxIndexCases(), conformanceCases(), guardCases(), mutationBoundaryCases(), conformanceFaultCases(), calendarOracleCases(), mutationAuditCases(), mutationRecoveryCases(), compositeGraphCases(), mixedGraphCases(), compositionLimitCases(), overflowCases(), planningFailureCases(), searchLimitCases(), planningLimitCases(), deliveryLimitCases(), cronLimitCases(), conditionalPauseConformanceCases(), policyInteractionCases(), failurePaginationCases(), quarantineBudgetCases(), promotionBudgetCases(), promotionProgressCases(), promotionEquivalenceCases(), policyBoundaryCases(), boundedRecoveryModelCases(), capacityRecoveryCases(), detailedPollCases(), conditionalPauseFaultCases(), conformanceExactBoundaryCases(), calendarConformanceCases(), aggregatePlanningBudgetCases(), storeDiagnosticsCases());
 }
