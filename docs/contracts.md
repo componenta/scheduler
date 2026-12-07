@@ -271,6 +271,19 @@ foreign or reconstructed snapshots using exact immutable snapshot identity; the
 initial state is copied at registration so even shared input cannot alias two
 authorities. Durable stores must define a suitable authority identity.
 
+`CapacityRecoveryPolicy::Block` is the default. With `ReduceBatch`, only an
+explicit side-effect-free Capacity response to a plan containing at least two
+runs permits another attempt. The next proposal is a nonempty prefix of half
+the previous run count (rounded down), with the first omitted run as its
+cursor; it retains the exact expected snapshot and observation. No schedule
+code or clock is queried again. Each examined schedule has at most one
+successful commit; the report counts only its final outcome and actual staged
+runs. Conflicts and exceptions stop retrying immediately; zero- and single-run
+plans are never reduced. At most floor(log2(n)) additional attempts are made
+for an original n-run plan. Later ticks apply the normal missed-run policy to
+the remaining cursor. This cannot guarantee fairness or progress when even one
+occurrence cannot fit, and does not attempt to maximize batch utilization.
+
 A tick is not a global transaction. If an exception interrupts the second
 schedule, a prior schedule's committed outbox rows remain recoverable.
 

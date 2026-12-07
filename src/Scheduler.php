@@ -25,6 +25,7 @@ final readonly class Scheduler
         private ClockInterface $clock,
         private Planner $planner = new Planner(),
         private PlanningFailurePolicy $failurePolicy = PlanningFailurePolicy::FailFast,
+        private CapacityRecoveryPolicy $capacityRecovery = CapacityRecoveryPolicy::Block,
     ) {
         if ($failurePolicy === PlanningFailurePolicy::PauseFailed) {
             if (!$store instanceof ConditionalPauseStoreInterface) {
@@ -77,7 +78,7 @@ final readonly class Scheduler
         return $this->store->setPaused($taskId, false);
     }
 
-    /** Sample the clock once. Process each due snapshot at most once in this tick. */
+    /** Sample the clock once. Commit each due snapshot successfully at most once in this tick. */
     public function tick(int $limit = 100, int $maxRunsPerTask = 100): TickReport
     {
         if (!$this->planner->limits->acceptsScheduleLimit($limit) || !$this->planner->limits->acceptsRunLimit($maxRunsPerTask)) {
@@ -119,11 +120,22 @@ final readonly class Scheduler
                 $failures[] = new PlanningFailure($state->task->id, $state->revision, $failure, $paused);
                 continue;
             }
-            $runs = count($plan->runTimes);
-            if ($runs > PHP_INT_MAX - $staged) {
-                throw new CapacityException('Tick staged counter exhausted.');
+            while (true) {
+                $runs = count($plan->runTimes);
+                if ($runs > PHP_INT_MAX - $staged) {
+                    throw new CapacityException('Tick staged counter exhausted.');
+                }
+                $result = $this->store->commit($plan);
+                if ($result !== CommitResult::Capacity || $this->capacityRecovery !== CapacityRecoveryPolicy::ReduceBatch || $runs < 2) {
+                    break;
+                }
+                // A confirmed Capacity has no effects. Retain the original snapshot
+                // and observation; the first omitted occurrence becomes the cursor.
+                // Never re-run schedule callbacks or retry a conflict/exception.
+                $prefix = intdiv($runs, 2);
+                $plan = new SchedulePlan($plan->expected, $plan->observedAt, $plan->runTimes[$prefix], array_slice($plan->runTimes, 0, $prefix));
             }
-            switch ($this->store->commit($plan)) {
+            switch ($result) {
                 case CommitResult::Committed: ++$advanced; $staged += $runs; break;
                 case CommitResult::Conflict: ++$conflicts; break;
                 case CommitResult::Capacity: ++$blocked; break;

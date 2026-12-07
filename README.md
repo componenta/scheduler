@@ -262,6 +262,16 @@ A capacity rejection is batch-atomic, so reduce `maxRunsPerTask` when a store's
 free capacity cannot fit a batch. Due order is oldest cursor then binary task ID;
 there is no global fairness or cross-schedule execution ordering guarantee.
 
+To recover from an oversized batch automatically, opt into `new Scheduler($store,
+$clock, capacityRecovery: CapacityRecoveryPolicy::ReduceBatch)` (import
+`Componenta\Scheduler\CapacityRecoveryPolicy`). After an explicit `Capacity`
+response, Scheduler halves the selected run count, commits an atomic prefix
+against the same snapshot, and stops on success, conflict, exception or a
+rejected single-run plan. The first omitted occurrence becomes the new cursor;
+there is no re-evaluation of schedule callbacks. The default `Block` preserves
+existing behavior. This is bounded backpressure recovery, not a fairness or
+maximum-throughput guarantee; a completely full outbox still requires draining.
+
 ### Planning failure isolation
 
 `Scheduler` accepts a `failurePolicy: PlanningFailurePolicy` option:
