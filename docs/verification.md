@@ -765,3 +765,48 @@ target. No thresholds or mutator exclusions were changed.
 - Full local standalone suite after the change: 227 cases, zero failures
   or runtime diagnostics. No dependency, mutation exclusion or quality
   threshold changed. Both 90% mutation gates remain in force.
+
+
+## Quality gates reached and final contract checks
+
+- Commit 9a28e577cc1cf9b67b971e8c878e1a1695ac4846 passed
+  [CI run 47877748539](https://github.com/componenta/scheduler/actions/runs/47877748539):
+  263 named scenarios, zero standalone failures or diagnostics, all three
+  platform configurations, PHPStan max, 18 PHPBench smoke subjects and
+  1537/1547 executable lines (99.3536%).
+- [Infection run 47877748439](https://github.com/componenta/scheduler/actions/runs/47877748439)
+  passed both mutation gates. The retained JSON report records 3188 generated,
+  2867 killed by tests, 265 escaped, 7 uncovered, 4 errors and 45 timeouts;
+  MSI 90.06%, covered-code MSI 90.25%, mutation code coverage 99.78%.
+  Infection's reported MSI includes the four errored mutants as detected;
+  the strict test-killed fraction alone is 2867/3188 (89.93%). All timeouts
+  remain escaped under the configured policy. No threshold or exclusion changed.
+- Reviewed the timeout diffs: they affect search progression, cron field
+  enumeration, binary search, heap/AVL traversal, promotion and capacity
+  recovery. They occur in mutated code, not in the successful unmodified
+  suite. Some invalid recursive mutants can also exhaust the worker.
+  The default log does not retain details of the four errored mutants;
+  a diagnostic run with `--log-verbosity=all` and, if necessary, `--debug`
+  is required to classify those individually. No assumption that they
+  are infrastructure errors is made.
+- Independently recovered all 66 PHP source files from the exact successful
+  coverage artifact and compared a digest of their sorted Git blob-SHA/path
+  manifest with the published tree. PHP 8.4.24 lint passed for all 66 files.
+  A separate finite-set model, seeded with 1261207, built 400 shared schedule
+  graphs (16000 nodes) from date lists, one-shot/interval schedules, unions,
+  bounds, exclusions and unlimited policy wrappers. It compared 408000
+  next/previous queries (including fractional observations) with zero
+  discrepancies.
+- Added two public-contract scenarios for the original TickReport constructor
+  defaults and valid lease-clock observations surviving failed deadline
+  arithmetic without partially quarantining work. Focused local PHP 8.4.24
+  checks passed, including eager and bounded maintenance. Both escaped
+  deferred-default mutations and two independently introduced errors
+  (premature quarantine and decreasing lease time) were individually
+  detected; all source bytes were restored. This is focused mutation
+  sensitivity evidence, not a new complete Infection measurement.
+- Runtime implementation, public signatures, dependencies and quality gates
+  are unchanged. Full verification of the new test revision remains with CI;
+  local Composer and coverage extensions are unavailable. Distributed
+  storage and real restart durability remain outside this reference
+  adapter's verified scope.
