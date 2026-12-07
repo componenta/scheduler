@@ -102,17 +102,17 @@ final class WaitingOrderIndex
         $node->refresh();
         $left = $node->left;
         $right = $node->right;
-        $difference = ($left?->height ?? 0) - ($right?->height ?? 0);
+        $difference = ($left->height ?? 0) - ($right->height ?? 0);
         if ($difference > 1 && $left !== null) {
             $inner = $left->right;
-            if ($inner !== null && $inner->height > ($left->left?->height ?? 0)) {
+            if ($inner !== null && $inner->height > ($left->left->height ?? 0)) {
                 $node->left = $left = self::rotateLeft($left, $inner);
             }
             return self::rotateRight($node, $left);
         }
         if ($difference < -1 && $right !== null) {
             $inner = $right->left;
-            if ($inner !== null && $inner->height > ($right->right?->height ?? 0)) {
+            if ($inner !== null && $inner->height > ($right->right->height ?? 0)) {
                 $node->right = $right = self::rotateRight($right, $inner);
             }
             return self::rotateLeft($node, $right);

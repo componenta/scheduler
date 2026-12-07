@@ -19,7 +19,7 @@ final class WaitingOrderNode
 
     public function refresh(): void
     {
-        $this->height = 1 + max($this->left?->height ?? 0, $this->right?->height ?? 0);
-        $this->earliest = min($this->eligibleAt, $this->left?->earliest ?? PHP_INT_MAX, $this->right?->earliest ?? PHP_INT_MAX);
+        $this->height = 1 + max($this->left->height ?? 0, $this->right->height ?? 0);
+        $this->earliest = min($this->eligibleAt, $this->left->earliest ?? PHP_INT_MAX, $this->right->earliest ?? PHP_INT_MAX);
     }
 }

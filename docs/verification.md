@@ -634,3 +634,17 @@ target. No thresholds or mutator exclusions were changed.
   Infection remain CI checks. The measured progress, throughput and
   insertion-cost trade-off are recorded in performance.md. No dependency,
   mutation exclusion or quality threshold changed.
+
+## Waiting-order static analysis follow-up
+
+- CI run 47815132502 for 9741c4468e4264e87f36da37591b07cad126caa1
+  passed all 217 PHPUnit scenarios but failed PHPStan on eight redundant
+  nullsafe accesses on the left of null coalescing in the AVL implementation.
+  Coverage and benchmark steps did not run in that CI job.
+- Replaced those eight accesses with ordinary property access under `??`,
+  which already handles null children. No balance, deadline, rotation,
+  or promotion algorithm changed. No suppressions or analysis configuration
+  changes. Verified original local blobs against the published versions,
+  linted both edited files and reran all 193 available local scenarios on
+  PHP 8.4.24 (zero failures, zero diagnostics). Full current-suite and
+  PHPStan confirmation require the new CI run.
