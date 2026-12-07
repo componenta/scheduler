@@ -212,6 +212,21 @@ final class StoreConformance
                 self::check($f->outbox->acknowledge($again) && $f->outbox->acknowledge($a), 'Legitimate acquisition lost ownership.');
                 self::check($f->outbox->claim(10) === null, 'Settled occurrences remained available.');
             },
+            'store: third acquisition fences every previous token' => static function (StoreFixture $f): void {
+                $expected = self::stage($f, 'token-reuse');
+                $a = self::claim($f, 5);
+                self::check($a->attempt === 1 && $a->leaseUntil == self::at(5) && self::sameOccurrence($a->occurrence, $expected), 'Incorrect initial acquisition.');
+                self::check($f->outbox->release($a), 'Initial release failed.');
+                $b = self::claim($f, 5);
+                self::check($b->attempt === 2 && $b->token !== $a->token && $b->leaseUntil == self::at(5) && self::sameOccurrence($b->occurrence, $expected), 'Incorrect second acquisition.');
+                $f->setTime(self::at(5));
+                $c = self::claim($f, 5);
+                self::check($c->attempt === 3 && $c->leaseUntil == self::at(10) && self::sameOccurrence($c->occurrence, $expected), 'Incorrect third acquisition.');
+                self::check($c->token !== $a->token && $c->token !== $b->token, 'Acquisition reused a previous token.');
+                self::rejectAcquisitions($f, [$a, $b]);
+                self::check($f->outbox->claim(5) === null && $f->outbox->acknowledge($c), 'Current acquisition lost ownership.');
+                self::check($f->outbox->claim(5) === null, 'Settled occurrence remained available.');
+            },
             'store: invalid lease arguments do not settle an occurrence' => static function (StoreFixture $f): void {
                 self::stage($f, 'invalid');
                 self::reject(static fn () => $f->outbox->claim(0));
@@ -253,9 +268,13 @@ final class StoreConformance
                 self::check($admin->redrive($view) && !$admin->redrive($old), 'Redrive did not fence the failure generation.');
                 $c = self::claim($f, 5);
                 self::check($c->attempt === 1 && self::sameOccurrence($c->occurrence, $expected) && $c->token !== $b->token && $c->leaseUntil == self::at(10), 'Redrive did not reset the acquisition cycle.');
+                self::check($c->token !== $a->token, 'Redrive reused a prior acquisition token.');
+                self::rejectAcquisitions($f, [$a, $b]);
                 self::check($f->outbox->release($c), 'Release failed.');
                 $d = self::claim($f, 5);
                 self::check($d->attempt === 2 && $d->token !== $c->token && $d->leaseUntil == self::at(10) && self::sameOccurrence($d->occurrence, $expected), 'Second failure acquisition changed.');
+                self::check($d->token !== $a->token && $d->token !== $b->token, 'Redrive reused a prior acquisition token.');
+                self::rejectAcquisitions($f, [$a, $b, $c]);
                 self::check($f->outbox->release($d) && $f->outbox->claim(5) === null, 'Second failure was not quarantined.');
                 $new = $admin->failure($a->occurrence->id) ?? throw new RuntimeException('Missing second failure.');
                 self::check($new->attempts === 2 && $new->failedAt == self::at(5) && self::sameOccurrence($new->occurrence, $expected), 'Second failure snapshot changed.');
@@ -496,6 +515,16 @@ final class StoreConformance
     private static function claim(StoreFixture $f, int $seconds = 10): Delivery
     {
         return $f->outbox->claim($seconds) ?? throw new RuntimeException('Expected an available occurrence.');
+    }
+
+    /** @param list<Delivery> $stale */
+    private static function rejectAcquisitions(StoreFixture $f, array $stale): void
+    {
+        foreach ($stale as $delivery) {
+            self::check($f->outbox->renew($delivery, 5) === null, 'Earlier acquisition could renew.');
+            self::check(!$f->outbox->release($delivery), 'Earlier acquisition could release.');
+            self::check(!$f->outbox->acknowledge($delivery), 'Earlier acquisition could acknowledge.');
+        }
     }
 
     /** @param callable(): mixed $operation */

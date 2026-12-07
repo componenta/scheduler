@@ -736,3 +736,32 @@ target. No thresholds or mutator exclusions were changed.
   include all previously published cases; full 224-case validation is
   delegated to CI. No production source, dependency or quality gate
   changed in this iteration.
+
+## Complete checkout recovery and nonadjacent acquisition fencing
+
+- Commit 1871604120690d79a82ef73308a4cf44d147c5a0 passed
+  [CI run 47822277812](https://github.com/componenta/scheduler/actions/runs/47822277812):
+  224 scenarios on all three platforms, PHPStan max, PHPBench smoke and
+  1402/1414 executable lines (99.1513%). Infection run 47820395568
+  on d8f8808 finished at 2548/2908 killed (87.76% MSI), with 306
+  escapes, 7 uncovered, 4 errors and 43 timeouts.
+- Restored the six missing test files and current conformance helper,
+  interface documentation and suite. Compared all 104 PHP blobs in src
+  and tests with the published tree. The full standalone 224-case suite
+  passed on PHP 8.4.24. Composer and the DOM/coverage extensions are not
+  present in this sandbox; the separate local coverage-gate fixture
+  could not run for that reason. CI remains authoritative for static
+  analysis and coverage.
+- A stateful deliberately broken outbox adapter exposing two alternating
+  tokens per occurrence passed all 8 previous core and both bounded
+  conformance cases. Independently reproduced a stale first token
+  acknowledging the third acquisition. Added a third-acquisition scenario
+  and strengthened the redrive trace to check every previous token and
+  reject stale renewal, release and acknowledgement. The same broken
+  adapter now fails with the intended token-reuse diagnostics in both
+  profiles. Added 32 targeted faulty responses with diagnostic checks.
+  The reference MemoryStore already satisfies these guarantees; only
+  the portable testing helper and its tests changed.
+- Full local standalone suite after the change: 227 cases, zero failures
+  or runtime diagnostics. No dependency, mutation exclusion or quality
+  threshold changed. Both 90% mutation gates remain in force.

@@ -114,3 +114,11 @@ The standard conformance fixtures use the portable default duration policy
 other configured ceilings should additionally test exact custom boundaries,
 large-duration arithmetic, and rejection without mutation using their own
 profile. Transport-specific payload size limits must be tested separately.
+
+The core profile also checks a third acquisition after both release and expiry.
+Every earlier token must remain distinct from the current token and permanently
+lose renewal, release and acknowledgement authority. The bounded profile checks
+all four acquisitions across two delivery cycles and rejects stale operations
+after redrive. Adjacent-token inequality alone is insufficient: the stateful
+negative control alternates between two tokens per occurrence (ABA) and would
+allow an earlier holder to settle a later acquisition.
