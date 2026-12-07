@@ -706,3 +706,33 @@ target. No thresholds or mutator exclusions were changed.
   No runtime source, public contract, dependency, threshold or mutation
   exclusion changed. At audit start the two newest mutation runs were
   still in progress; the last completed MSI was 87.21%, below 90%.
+
+## Epoch clipping and invalid clock recovery
+
+- Commit d8f8808f262947cf0ed446ff85f23c7413423a11 passed
+  [CI run 47820395452](https://github.com/componenta/scheduler/actions/runs/47820395452):
+  222 named scenarios on all three platforms, PHPStan max, PHPBench smoke,
+  and 1402/1414 executable lines (99.1513%). Infection run 47817354271
+  on a5c30f70 finished at 2535/2908 killed (87.31% MSI), with 319 escapes,
+  7 uncovered, 4 errors and 43 timeouts. Neither mutation threshold
+  is lowered.
+- Added exact one- and two-day horizon checks near both ends of the
+  supported epoch, for all eight gap/fold policy combinations, including
+  fixed second-level offsets. A finite horizon with a remainder of one
+  or more seconds must not be silently extended to the domain boundary;
+  a clipped horizon must never return an occurrence outside the epoch.
+  All three selected escaped mutations of the horizon-clipping
+  arithmetic (comparison and day-length divisor) were detected in
+  isolation; original source bytes were restored.
+- Added out-of-domain clock sample recovery checks in eager and bounded
+  maintenance modes. Invalid samples at both integer extremes and both
+  immediate domain boundaries cannot advance a due schedule, settle or
+  extend an existing lease, acquire another occurrence or quarantine
+  work. The previous valid ownership and time observation remain usable.
+  This exercises the public invalid-input contract, not a contrived
+  DateRangeError from an unsupported 32-bit runtime.
+- Local PHP 8.4.24 standalone: 200 available cases, zero failures or
+  diagnostics, 105 PHP files linted. The restored checkout does not
+  include all previously published cases; full 224-case validation is
+  delegated to CI. No production source, dependency or quality gate
+  changed in this iteration.

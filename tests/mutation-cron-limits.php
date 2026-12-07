@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace Componenta\Scheduler\Tests;
 
-use Componenta\Scheduler\{CronSchedule, CronGapPolicy, SearchLimitedSchedule, SearchLimits};
+use Componenta\Scheduler\{CronSchedule, CronGapPolicy, CronFoldPolicy, MemoryStore, OnceSchedule, PlanningFailurePolicy, Scheduler, SearchLimitedSchedule, SearchLimits};
+use Componenta\Scheduler\Internal\Time;
+use InvalidArgumentException;
 use Componenta\Scheduler\Exception\{InvalidScheduleException, SearchLimitException};
 use DateTimeZone;
 
@@ -51,6 +53,79 @@ function cronLimitCases(): array
             same($mapped->nextRunAfter($query) !== null, true);
             $early = new CronSchedule('0 0 2 JAN *', maxSearchDays: PHP_INT_MAX);
             same($early->previousRunAtOrBefore(at(0)), null);
+        },
+        'cron clips horizons only when the supported epoch actually ends' => static function (): void {
+            foreach (CronGapPolicy::cases() as $gap) {
+                foreach (CronFoldPolicy::cases() as $fold) {
+                    // A finite horizon must not be extended to the epoch merely
+                    // because both durations have the same whole-day quotient.
+                    $forward = new CronSchedule('0 0 1 JAN *', new DateTimeZone('+00:00:11'), $gap, $fold, 1);
+                    throws(SearchLimitException::class, static fn () => $forward->nextRunAfter(at(Time::MAX - 86400 - 31)));
+                    same(ts($forward->nextRunAfter(at(Time::MAX - 86400 - 11))), Time::MAX - 10);
+                    $backward = new CronSchedule('0 0 1 JAN *', new DateTimeZone('UTC'), $gap, $fold, 1);
+                    throws(SearchLimitException::class, static fn () => $backward->previousRunAtOrBefore(at(86430)));
+                    same(ts($backward->previousRunAtOrBefore(at(86400))), 0);
+
+                    // With less than one day left, exhaust the supported UTC
+                    // domain without returning a run from outside that domain.
+                    same($backward->nextRunAfter(at(Time::MAX - 86400)), null);
+                    $shifted = new CronSchedule('0 0 1 JAN *', new DateTimeZone('+00:00:01'), $gap, $fold, 1);
+                    same($shifted->previousRunAtOrBefore(at(86399)), null);
+
+                    // A horizon two days long is still finite when two days
+                    // and one second remain in the supported epoch.
+                    $last = new CronSchedule('0 0 1 JAN *', new DateTimeZone('+00:00:01'), $gap, $fold, 2);
+                    throws(SearchLimitException::class, static fn () => $last->nextRunAfter(at(Time::MAX - 172802)));
+                    same(ts($last->nextRunAfter(at(Time::MAX - 172801))), Time::MAX);
+                    $first = new CronSchedule('0 0 1 JAN *', new DateTimeZone('UTC'), $gap, $fold, 2);
+                    throws(SearchLimitException::class, static fn () => $first->previousRunAtOrBefore(at(172801)));
+                    same(ts($first->previousRunAtOrBefore(at(172800))), 0);
+                }
+            }
+        },
+        'out-of-domain clock samples do not advance schedules expire claims or quarantine work' => static function (): void {
+            foreach ([null, 1] as $budget) {
+                $clock = new TestClock(at(10));
+                $store = new MemoryStore($clock, maxDeliveryAttempts: 1,
+                    maxQuarantinesPerClaim: $budget, maxPromotionsPerClaim: $budget);
+                $scheduler = new Scheduler($store, $clock, failurePolicy: PlanningFailurePolicy::PauseFailed);
+                foreach (['active', 'ready'] as $name) {
+                    same($scheduler->register(task($name, new OnceSchedule(at(10))), at(0)), true);
+                }
+                same($scheduler->tick()->staged, 2);
+                $active = $store->claim(5) ?? throw new \RuntimeException('Expected an active claim.');
+                same($active->occurrence->taskId, 'active');
+                same($scheduler->register(task('due', new OnceSchedule(at(10))), at(0)), true);
+                $before = $store->state('due');
+                foreach ([PHP_INT_MIN, -1, Time::MAX + 1, PHP_INT_MAX] as $invalid) {
+                    $clock->time = at($invalid);
+                    foreach ([
+                        static fn () => $scheduler->tick(),
+                        static fn () => $store->claim(5),
+                        static fn () => $store->renew($active, 5),
+                        static fn () => $store->release($active),
+                        static fn () => $store->acknowledge($active),
+                    ] as $operation) {
+                        throws(InvalidArgumentException::class, $operation);
+                        same($store->state('due'), $before);
+                        same([$store->pendingCount, $store->failedCount], [2, 0]);
+                    }
+                }
+                $clock->time = at(11);
+                // Rejecting a far-future sample must not poison the valid
+                // store-time high-water mark or revoke the original lease.
+                same($store->acknowledge($active), true);
+                same($scheduler->tick()->staged, 1);
+                foreach (['ready', 'due'] as $name) {
+                    $delivery = $store->claim(5) ?? throw new \RuntimeException('Expected preserved eligible work.');
+                    same($delivery->occurrence->taskId, $name);
+                    same($delivery->attempt, 1);
+                    same(ts($delivery->leaseUntil), 16);
+                    same($store->acknowledge($delivery), true);
+                }
+                same($store->claim(5), null);
+                same([$store->pendingCount, $store->failedCount], [0, 0]);
+            }
         },
     ];
 }
