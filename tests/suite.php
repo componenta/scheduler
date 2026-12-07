@@ -39,6 +39,7 @@ require_once __DIR__ . '/mutation-policy-interactions.php';
 require_once __DIR__ . '/mutation-failure-pagination.php';
 require_once __DIR__ . '/mutation-quarantine-budget.php';
 require_once __DIR__ . '/mutation-promotion-budget.php';
+require_once __DIR__ . '/mutation-promotion-progress.php';
 
 /**
  * @param array<string, Closure(): void> ...$groups
@@ -64,5 +65,5 @@ function mergeCases(array ...$groups): array
 /** @return non-empty-array<string, Closure(): void> */
 function suiteCases(): array
 {
-    return mergeCases(cases(), oracleCases(), lifecycleCases(), scheduleCases(), dstCases(), exclusionCases(), deliveryCases(), failureCases(), publicationCases(), indexCases(), outboxIndexCases(), conformanceCases(), guardCases(), mutationBoundaryCases(), conformanceFaultCases(), calendarOracleCases(), mutationAuditCases(), mutationRecoveryCases(), compositeGraphCases(), mixedGraphCases(), compositionLimitCases(), overflowCases(), planningFailureCases(), searchLimitCases(), planningLimitCases(), deliveryLimitCases(), cronLimitCases(), conditionalPauseConformanceCases(), policyInteractionCases(), failurePaginationCases(), quarantineBudgetCases(), promotionBudgetCases());
+    return mergeCases(cases(), oracleCases(), lifecycleCases(), scheduleCases(), dstCases(), exclusionCases(), deliveryCases(), failureCases(), publicationCases(), indexCases(), outboxIndexCases(), conformanceCases(), guardCases(), mutationBoundaryCases(), conformanceFaultCases(), calendarOracleCases(), mutationAuditCases(), mutationRecoveryCases(), compositeGraphCases(), mixedGraphCases(), compositionLimitCases(), overflowCases(), planningFailureCases(), searchLimitCases(), planningLimitCases(), deliveryLimitCases(), cronLimitCases(), conditionalPauseConformanceCases(), policyInteractionCases(), failurePaginationCases(), quarantineBudgetCases(), promotionBudgetCases(), promotionProgressCases());
 }

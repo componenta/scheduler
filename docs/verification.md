@@ -598,3 +598,39 @@ target. No thresholds or mutator exclusions were changed.
   budget. Six 30,000-entry expiry runs and a released-entry run retained
   every failure identity. No dependency, mutation exclusion or quality
   threshold changed.
+
+## Ordered promotion progress audit
+
+- Base c2eca21842b9236a0b0c1ce16004f53a00bdf7ac passed
+  [CI run 47812277646](https://github.com/componenta/scheduler/actions/runs/47812277646):
+  213 PHPUnit scenarios, all three platform configurations, PHPStan max,
+  PHPBench and 1302/1314 executable lines (99.0868%). The latest completed
+  earlier [Infection run 47807155540](https://github.com/componenta/scheduler/actions/runs/47807155540)
+  produced 2749 mutants, 2389 killed, 312 escaped, 7 uncovered,
+  4 errored and 37 timed out (MSI 87.05%). The 90% gates are not met.
+- Two public-API regressions reproduced the bounded promotion barrier:
+  an eligible acquisition was blocked by incomplete promotion, including
+  with additional expiries on every poll. Replaced only the finite-budget
+  waiting structure with an augmented AVL tree and exposed a provably
+  ordered ready prefix. Kept the default eager deadline-heap path and the
+  configured promotion/quarantine count budgets. Avoided redundant index
+  lookups when rotating an acquired entry.
+- Added four named regression cases and revised the previous four
+  promotion cases for the stronger progress contract. The 5,000-operation
+  independent index model compares the exact safe prefix, not merely
+  nonempty/full pages. The new 20,000-operation tree model checks
+  earliest eligible order and deadlines, plus balance, strict ordering,
+  subtree minima and node count through controlled invariant inspection.
+  Tested waiting/ready ordinal rebasing near PHP_INT_MAX.
+- Nine individually injected changes (left boundary, subtree minima,
+  balance, successor deadline, refresh, unsafe prefix, missing decrement
+  and lost rebase entry) were detected by focused cases without timeout.
+  Original source restored. This is not a full Infection result.
+- Restored local PHP 8.4.24 checkout: 193 available scenarios, zero
+  failures/diagnostics; 102 PHP files linted. Published baseline blobs
+  for the changed implementation, promotion tests and benchmark match
+  the local baseline. The restored checkout lacks some earlier published
+  tests; the complete 217-case checkout, PHPStan, coverage and full
+  Infection remain CI checks. The measured progress, throughput and
+  insertion-cost trade-off are recorded in performance.md. No dependency,
+  mutation exclusion or quality threshold changed.

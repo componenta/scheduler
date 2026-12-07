@@ -5,25 +5,28 @@ declare(strict_types=1);
 namespace Componenta\Scheduler\Internal;
 
 /**
- * Derived pending-outbox index. Waiting entries are ordered by eligibility time,
- * ready entries by insertion/rotation order. Only claim observes and promotes
- * waiting entries; other operations can update their deadline without changing
+ * Derived pending-outbox index. Ready entries use rotation order. Waiting uses
+ * a deadline heap in eager mode or an augmented order tree in bounded mode.
+ * Only claim observes and promotes waiting entries; other operations can
+ * update their deadline without changing
  * order. No user callbacks are invoked by this index.
  *
  * @internal
  */
 final class PendingIndex
 {
-    private readonly IndexedMinHeap $waiting;
+    private IndexedMinHeap|WaitingOrderIndex $waiting;
     private readonly IndexedMinHeap $ready;
     /** @var array<string, int> In insertion/rotation order. */
     private array $orders = [];
     private int $lastOrder = 0;
     private int $observed = 0;
+    private readonly int $promotionBudget;
 
-    public function __construct()
+    public function __construct(?int $maxPromotions = null)
     {
-        $this->waiting = new IndexedMinHeap();
+        $this->promotionBudget = $maxPromotions ?? PHP_INT_MAX;
+        $this->waiting = $maxPromotions === null ? new IndexedMinHeap() : new WaitingOrderIndex();
         $this->ready = new IndexedMinHeap();
     }
 
@@ -34,8 +37,14 @@ final class PendingIndex
         if ($this->lastOrder === PHP_INT_MAX) {
             $this->rebaseOrders();
         }
-        $this->orders[$id] = ++$this->lastOrder;
-        $this->update($id, $eligibleAt);
+        $order = ++$this->lastOrder;
+        $this->orders[$id] = $order;
+        // remove() already cleared both indexes; no second lookup is needed.
+        if ($eligibleAt <= $this->observed) {
+            $this->ready->set($id, $order);
+        } else {
+            $this->putWaiting($id, $order, $eligibleAt);
+        }
     }
 
     /** Update an existing entry's eligibility without changing its order. */
@@ -43,43 +52,76 @@ final class PendingIndex
     {
         $order = $this->orders[$id];
         if ($eligibleAt <= $this->observed) {
-            $this->waiting->remove($id);
+            $this->removeWaiting($id, $order);
             $this->ready->set($id, $order);
         } else {
             $this->ready->remove($id);
-            $this->waiting->set($id, $eligibleAt);
+            $this->putWaiting($id, $order, $eligibleAt);
         }
     }
 
     public function remove(string $id): void
     {
+        $order = $this->orders[$id] ?? null;
+        if ($order === null) {
+            return;
+        }
         unset($this->orders[$id]);
-        $this->waiting->remove($id);
+        if (!$this->ready->contains($id)) {
+            $this->removeWaiting($id, $order);
+        }
         $this->ready->remove($id);
     }
 
+    private function putWaiting(string $id, int $order, int $eligibleAt): void
+    {
+        if ($this->waiting instanceof WaitingOrderIndex) {
+            $this->waiting->set($order, $id, $eligibleAt);
+        } else {
+            $this->waiting->set($id, $eligibleAt);
+        }
+    }
+
+    private function removeWaiting(string $id, int $order): void
+    {
+        if ($this->waiting instanceof WaitingOrderIndex) {
+            $this->waiting->remove($order);
+        } else {
+            $this->waiting->remove($id);
+        }
+    }
+
     /**
-     * Advance the derived readiness watermark, then traverse eligible IDs in
-     * rotation order. If a positive promotion budget is exhausted with more
-     * due waiting entries, yield nothing rather than expose a partial order.
-     * The authoritative clock has already been sampled by the
-     * store. The caller must not mutate this index and resume this traversal.
+     * Traverse a safe prefix of eligible IDs in global rotation order.
+     * With a finite budget, promote the earliest eligible waiting orders first;
+     * an unpromoted eligible order bounds the ready prefix strictly from above.
+     * A nonempty eligible set therefore always supplies a nonempty prefix.
+     * The caller must not mutate this index and resume this traversal.
      *
      * @return \Generator<int, string, mixed, void>
      */
-    public function eligible(int $now, ?int $maxPromotions = null): \Generator
+    public function eligible(int $now): \Generator
     {
         $this->observed = max($this->observed, $now);
-        $remaining = $maxPromotions;
-        while (($id = $this->waiting->firstAtOrBefore($this->observed)) !== null) {
-            if ($remaining === 0) {
-                return;
-            }
-            $this->waiting->remove($id);
-            $this->ready->set($id, $this->orders[$id]);
-            if ($remaining !== null) {
+        if ($this->waiting instanceof WaitingOrderIndex) {
+            $remaining = $this->promotionBudget;
+            $maxOrder = PHP_INT_MAX;
+            while (($entry = $this->waiting->firstEligible($this->observed)) !== null) {
+                [$order, $id] = $entry;
+                if ($remaining === 0) {
+                    $maxOrder = $order - 1;
+                    break;
+                }
+                $this->waiting->remove($order);
+                $this->ready->set($id, $order);
                 --$remaining;
             }
+            yield from $this->ready->keysAtOrBefore($maxOrder);
+            return;
+        }
+        while (($id = $this->waiting->firstAtOrBefore($this->observed)) !== null) {
+            $this->waiting->remove($id);
+            $this->ready->set($id, $this->orders[$id]);
         }
         yield from $this->ready->keysAtOrBefore(PHP_INT_MAX);
     }
@@ -88,11 +130,20 @@ final class PendingIndex
     private function rebaseOrders(): void
     {
         $order = 0;
+        $waiting = $this->waiting instanceof WaitingOrderIndex ? new WaitingOrderIndex() : null;
         foreach ($this->orders as $id => $previous) {
             $this->orders[$id] = ++$order;
             if ($this->ready->contains($id)) {
                 $this->ready->set($id, $order);
+            } elseif ($waiting !== null && $this->waiting instanceof WaitingOrderIndex) {
+                $deadline = $this->waiting->deadline($previous);
+                if ($deadline !== null) {
+                    $waiting->set($order, $id, $deadline);
+                }
             }
+        }
+        if ($waiting !== null) {
+            $this->waiting = $waiting;
         }
         $this->lastOrder = $order;
     }

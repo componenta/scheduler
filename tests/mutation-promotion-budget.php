@@ -11,13 +11,13 @@ use Componenta\Scheduler\Internal\PendingIndex;
 function promotionBudgetCases(): array
 {
     return [
-        'bounded promotion does not expose a partial rotation order' => static function (): void {
-            $index = new PendingIndex();
+        'bounded promotion exposes only the provably ordered prefix' => static function (): void {
+            $index = new PendingIndex(2);
             // Deadline order and insertion order deliberately disagree.
             foreach (['a' => 9, 'b' => 3, 'c' => 6, 'd' => 0, 'e' => 20, 'f' => 4] as $id => $deadline) {
                 $index->append($id, $deadline);
             }
-            same(iterator_to_array($index->eligible(10, 2), false), []);
+            same(iterator_to_array($index->eligible(10), false), ['a', 'b']);
             // The observation is monotonic even if no acquisition was made.
             // Updates/removals between incomplete polls must invalidate both
             // already promoted and not-yet-promoted entries correctly.
@@ -25,9 +25,9 @@ function promotionBudgetCases(): array
             $index->update('c', 0);
             $index->remove('a');
             $index->append('g', 10);
-            same(iterator_to_array($index->eligible(5, 1), false), ['c', 'd', 'f', 'g']);
-            same(iterator_to_array($index->eligible(15, 1), false), ['b', 'c', 'd', 'f', 'g']);
-            same(iterator_to_array($index->eligible(20, 1), false), ['b', 'c', 'd', 'e', 'f', 'g']);
+            same(iterator_to_array($index->eligible(5), false), ['c', 'd', 'f', 'g']);
+            same(iterator_to_array($index->eligible(15), false), ['b', 'c', 'd', 'f', 'g']);
+            same(iterator_to_array($index->eligible(20), false), ['b', 'c', 'd', 'e', 'f', 'g']);
         },
         'promotion budget is exact and does not change order after simultaneous expiry' => static function (): void {
             $clock = new TestClock(at(10));
@@ -44,10 +44,13 @@ function promotionBudgetCases(): array
                 $old[$name] = $delivery;
             }
             $clock->time = at(18);
-            // 4 due waiting records: first poll promotes exactly two, but
-            // returns no partial ready prefix (fresh must not jump the queue).
-            same($store->claim(5), null);
-            same($store->pendingCount, 6);
+            // Four waiting records become due. The ready fresh record is
+            // already ahead of all of them in rotation order.
+            $fresh = $store->claim(5);
+            same($fresh?->occurrence->taskId, 'fresh');
+            same($fresh->attempt, 1);
+            same($store->acknowledge($fresh), true);
+            same($store->pendingCount, 5);
             same($store->failedCount, 0);
             same($store->acknowledge($old['a']), false);
             same($store->renew($old['b'], 5), null);
@@ -56,10 +59,10 @@ function promotionBudgetCases(): array
             // Release of a still-live acquisition during deferred promotion.
             same($store->release($old['e']), true);
             // Exactly two more promotions are enough; no extra idle poll.
-            foreach (['fresh', 'a', 'b', 'c', 'd', 'e'] as $name) {
+            foreach (['a', 'b', 'c', 'd', 'e'] as $name) {
                 $delivery = $store->claim(5) ?? throw new \RuntimeException('Unexpected maintenance-only poll.');
                 same($delivery->occurrence->taskId, $name);
-                same($delivery->attempt, $name === 'fresh' ? 1 : 2);
+                same($delivery->attempt, 2);
                 same(ts($delivery->leaseUntil), 23);
                 same($store->acknowledge($delivery), true);
             }
@@ -85,8 +88,8 @@ function promotionBudgetCases(): array
             same($scheduler->tick()->staged, 1);
             same($store->claim(5)?->occurrence->taskId, 'fresh');
             $clock->time = at(15);
-            // Six expired records, three polls needed to establish the order.
-            foreach ([0, 0, 2, 4, 6] as $failed) {
+            // Six expired records: every poll can quarantine an exact prefix.
+            foreach ([2, 4, 6] as $failed) {
                 same($store->claim(5), null);
                 same($store->failedCount, $failed);
                 same($store->pendingCount, 6 - $failed);
@@ -106,8 +109,10 @@ function promotionBudgetCases(): array
             same($store->failedCount, 5);
         },
         'bounded readiness agrees with an independent map over mixed index operations' => static function (): void {
-            $index = new PendingIndex();
+            $budget = 3;
+            $index = new PendingIndex($budget);
             $model = [];
+            $ready = [];
             $now = $observed = 0;
             mt_srand(831663);
             for ($i = 0; $i < 5000; ++$i) {
@@ -119,31 +124,37 @@ function promotionBudgetCases(): array
                         unset($model[$id]);
                         $model[$id] = $deadline;
                         $index->append($id, $deadline);
+                        if ($deadline <= $observed) { $ready[$id] = true; }
+                        else { unset($ready[$id]); }
                         break;
                     case 1:
                         if (isset($model[$id])) {
                             $model[$id] = $deadline;
                             $index->update($id, $deadline);
+                            if ($deadline <= $observed) { $ready[$id] = true; }
+                            else { unset($ready[$id]); }
                         }
                         break;
                     case 2:
-                        unset($model[$id]);
+                        unset($model[$id], $ready[$id]);
                         $index->remove($id);
                         break;
                     default:
                         $observed = max($observed, $now);
                         $expected = array_keys(array_filter($model, static fn (int $time): bool => $time <= $observed));
-                        $budget = mt_rand(1, 4);
-                        $actual = iterator_to_array($index->eligible($now, $budget), false);
-                        if ($actual !== []) { same($actual, $expected); }
-                        // At a fixed observation, promotion can only reduce
-                        // the finite unpromoted set. No permanent starvation.
-                        if ($i % 7 === 0) {
-                            for ($j = 0; $j <= count($expected) && $actual !== $expected; ++$j) {
-                                $actual = iterator_to_array($index->eligible($now, $budget), false);
+                        $promoted = 0;
+                        $prefix = [];
+                        foreach ($expected as $candidate) {
+                            if (!isset($ready[$candidate])) {
+                                if ($promoted === $budget) { break; }
+                                $ready[$candidate] = true;
+                                ++$promoted;
                             }
-                            same($actual, $expected);
+                            $prefix[] = $candidate;
                         }
+                        $actual = iterator_to_array($index->eligible($now), false);
+                        same($actual, $prefix);
+                        same($actual === [], $expected === []);
                         break;
                 }
             }

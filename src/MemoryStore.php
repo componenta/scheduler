@@ -47,7 +47,7 @@ final class MemoryStore implements ConditionalPauseStoreInterface, OutboxStoreIn
         private readonly PlanningLimits $planningLimits = new PlanningLimits(),
         private readonly DeliveryLimits $deliveryLimits = new DeliveryLimits(),
         private readonly ?int $maxQuarantinesPerClaim = null,
-        private readonly ?int $maxPromotionsPerClaim = null,
+        ?int $maxPromotionsPerClaim = null,
     )
     {
         if (($outboxCapacity !== null && $outboxCapacity < 1) || ($scheduleCapacity !== null && $scheduleCapacity < 1) || ($retiredCapacity !== null && $retiredCapacity < 1)) {
@@ -63,7 +63,7 @@ final class MemoryStore implements ConditionalPauseStoreInterface, OutboxStoreIn
             throw new InvalidArgumentException('Readiness promotion limit must be positive or null.');
         }
         $this->dueIndex = new IndexedMinHeap();
-        $this->pendingIndex = new PendingIndex();
+        $this->pendingIndex = new PendingIndex($maxPromotionsPerClaim);
     }
 
     private function __clone() {}
@@ -259,7 +259,7 @@ final class MemoryStore implements ConditionalPauseStoreInterface, OutboxStoreIn
         }
         $now = $this->observeLeaseClock();
         $exhausted = [];
-        foreach ($this->pendingIndex->eligible($now, $this->maxPromotionsPerClaim) as $id) {
+        foreach ($this->pendingIndex->eligible($now) as $id) {
             $entry = $this->outbox[$id];
             if ($this->maxDeliveryAttempts !== null && $entry->attempts >= $this->maxDeliveryAttempts) {
                 // Stop before preparing another exhausted item. A fresh entry

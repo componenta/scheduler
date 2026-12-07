@@ -259,11 +259,11 @@ memory or a bound on retained failure storage. Readiness promotion can
 still dominate the first mass-expiry poll. These are illustrative
 measurements rather than timing or byte guarantees.
 
-## Optional readiness promotion batches
+## Optional readiness promotion batches (previous implementation)
 
 The quarantine budget does not bound the eager movement of expired or
-released waiting entries into the ready index. MemoryStore now optionally
-limits that movement with `maxPromotionsPerClaim`. When promotion is
+released waiting entries into the ready index. The preceding implementation optionally
+limited that movement with `maxPromotionsPerClaim`. When promotion is
 incomplete the poll returns no acquisition, preserving rotation order
 rather than dispatching from an incomplete ready set. The default null
 keeps the existing eager behavior. Quarantine preparation has its own
@@ -289,3 +289,57 @@ budgets set to 256 required 118 polls, none promotion-only. The result
 trades latency spikes for additional polls and possible delayed
 acquisition. It does not bound array reallocations, total time or memory,
 and sustained readiness influx can postpone delivery. No timing gate.
+
+## Ordered bounded promotion
+
+The former finite-promotion path required the whole due waiting set to
+be promoted before dispatch or quarantine. Under sustained expiry influx
+this barrier could postpone acquisition indefinitely. The new path uses
+an AVL tree ordered by rotation ordinal, augmented with the minimum
+eligibility time in each subtree. Insert, update, removal and the
+first-eligible query take O(log n) for n waiting entries. A positive
+budget promotes the earliest eligible waiting orders, and the next
+unpromoted eligible order bounds the ready prefix. Every nonempty eligible
+set therefore exposes useful work immediately. The unlimited path keeps
+the deadline heap. Rare ordinal rebasing can still rebuild indexes.
+
+Reproduction: run the QuarantineBatch benchmark in each checkout and
+use PromotionSetup to measure the initial acquisition cost separately.
+
+```sh
+php -d opcache.enable_cli=0 benchmarks/QuarantineBatch.php 30000 256 expired 256
+php -d opcache.enable_cli=0 benchmarks/PromotionSetup.php 10000 unlimited
+php -d opcache.enable_cli=0 benchmarks/PromotionSetup.php 10000 256
+php -d opcache.enable_cli=0 benchmarks/PromotionSetup.php 10000 256 /path/to/older/checkout
+```
+
+Local PHP 8.4.24 CLI with OPcache disabled, median of three fresh
+processes per configuration, compared with c2eca21842b9236a0b0c1ce16004f53a00bdf7ac.
+
+| 30,000 simultaneously expired records, both budgets 256 | Before | After |
+| --- | ---: | ---: |
+| Polls | 235 | 118 |
+| Promotion-only polls | 117 | 0 |
+| Total maintenance | 674.094 ms | 382.369 ms |
+| Median of maximum poll duration | 11.727 ms | 14.449 ms |
+| Additional per-poll heap peak | 1,458,232 B | 1,417,272 B |
+
+All six runs checked all retained identities and capacity accounting.
+The deterministic removal of promotion-only polls and progress under
+ongoing expiry are the main guarantees. Total maintenance improved in
+this sample; maximum poll duration did not improve in the final series.
+
+| Initial acquisitions / busy polls | Before | After |
+| --- | ---: | ---: |
+| 10,000 acquisitions, unlimited promotion | 108.452 ms | 115.532 ms |
+| 10,000 acquisitions, promotion budget 256 | 116.566 ms | 139.460 ms |
+| 5,000 busy polls, unlimited promotion | 7.593 ms | 7.691 ms |
+| 5,000 busy polls, promotion budget 256 | 7.463 ms | 7.499 ms |
+
+Retained heap after 10,000 acquisitions with the finite budget increased
+by 117,400 bytes in this local probe. The ordered waiting path incurs
+additional insertion/update cost; the initial acquisition measurements
+increased by about 20% in bounded mode and 7% in unlimited mode.
+These are workload-dependent measurements, not universal speedups or
+timing gates. Choose finite budgets for predictable cooperative work and
+progress, not a guarantee of higher throughput.

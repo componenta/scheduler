@@ -428,14 +428,14 @@ attempt limits, the shared capacity or the rotation order.
 For mass expiry of leases or deferred releases, MemoryStore also accepts
 `maxPromotionsPerClaim: 256`. This independent positive limit bounds moves
 from the waiting index to the ready index during one poll; null (default)
-preserves eager promotion. If eligible waiting entries remain, the poll
-returns null without issuing a claim or quarantining any occurrence. The
-next poll resumes promotion. This preserves the complete rotation order
-rather than issuing an acquisition from an incomplete ready set. A poll
-that completes promotion can proceed to normal acquisition or quarantine.
-A sufficiently small budget can defer even already-ready work across many
-polls and, under sustained readiness influx, indefinitely. Choose it for
-latency-sensitive cooperative polling, not as a throughput guarantee.
+preserves eager promotion. With a finite budget, an augmented ordered waiting
+index finds the earliest eligible rotation orders without scanning the entire
+expired backlog. The poll promotes at most that budget, then processes only
+the provably ordered ready prefix before the first unpromoted eligible entry.
+A nonempty eligible set always exposes at least one entry; new expiries do
+not impose a global promotion barrier. Claim may still return null after
+quarantining an exhausted prefix while other eligible work remains.
+The bounded mode adds index maintenance cost to acquisition/update operations.
 Together the two budgets bound their respective work, not total time or bytes.
 
 `FailedOutboxStoreInterface` exposes `failure($occurrenceId)` and bounded,

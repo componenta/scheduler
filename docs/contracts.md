@@ -354,20 +354,25 @@ budget is not a bound on readiness promotion, total memory or wall time.
 An independent optional MemoryStore `maxPromotionsPerClaim` bounds the
 number of waiting-index entries moved into the ready index per claim.
 A positive integer selects the limit; null retains eager promotion.
-The store observes authoritative time before promotion. If due waiting
-entries remain at the budget boundary, no ready prefix is exposed: the
-poll returns null without an acquisition or quarantine. This preserves
-rotation order regardless of the waiting heap's deadline order. The
-derived readiness watermark and completed index transfers are retained;
-the authoritative occurrence snapshots, tokens, attempts and deadlines
-are unchanged. Other operations continue to use authoritative expiry,
-including after a clock rollback, and can update either index between
-polls. Completing the last needed transfer at the exact limit permits
-normal acquisition in the same poll. At fixed time and with finite
-unchanged membership, repeated polling completes promotion. Continuous
-influx of eligible waiting entries faster than the promotion budget may
-defer acquisition indefinitely. These are opt-in cooperative work
-budgets, not scheduling fairness, byte or latency guarantees.
+The store observes authoritative time before promotion. With a finite
+budget, waiting entries are indexed by rotation order in an AVL tree
+augmented with the minimum eligibility time of each subtree. The earliest
+eligible waiting order is found in O(log n) time. Promotion selects these
+orders first. After at most the configured number of transfers, the first
+unpromoted eligible order (if any) strictly bounds the ready prefix;
+if none remains, all ready entries can be traversed. Thus any nonempty
+eligible set exposes a nonempty prefix in global rotation order without
+waiting for every expiry to be promoted. No not-yet-eligible record is
+exposed. The default unbounded mode still uses the original deadline heap.
+The derived readiness watermark and completed transfers are retained;
+authoritative occurrence snapshots, tokens, attempts and deadlines are
+unchanged by promotion itself. Other operations use authoritative expiry,
+including after clock rollback, and can update either index between polls.
+Exhausted-prefix maintenance can still return null with eligible work
+remaining; neither budget is a fairness, byte or elapsed-time guarantee.
+In particular, rotation-counter rebasing and array allocations are not
+bounded by the promotion count. A fixed finite set of earlier eligible
+orders cannot be starved solely by new expiries later in rotation order.
 
 A failure retains an immutable occurrence snapshot, positive acquisition count,
 store-authoritative microsecond observation time and an opaque failure generation

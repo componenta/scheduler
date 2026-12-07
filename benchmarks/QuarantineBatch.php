@@ -40,7 +40,8 @@ for ($i = 0; $i < $count; ++$i) {
 unset($delivery);
 if ($mode === 'expired') { $clock->second += 60; }
 $polls = $total = $worst = $peakExtra = $maxPrepared = $promotionOnly = 0;
-$expectedPromotionOnly = $mode === 'expired' && $promotions !== null ? intdiv($count - 1, $promotions) : 0;
+// The ordered waiting index must allow useful maintenance on every nonempty poll.
+$expectedPromotionOnly = 0;
 while ($store->pendingCount > 0) {
     $before = $store->failedCount;
     $heapBefore = memory_get_usage(false);
