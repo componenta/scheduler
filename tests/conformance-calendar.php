@@ -4,7 +4,8 @@ declare(strict_types=1);
 
 namespace Componenta\Scheduler\Tests;
 
-use Componenta\Scheduler\{DateListSchedule, ScheduledTask, ScheduleState};
+use Componenta\Scheduler\{BoundedSchedule, CompositeSchedule, CronFoldPolicy, CronGapPolicy, CronSchedule, DateListSchedule, ExcludedSchedule, ExclusionWindow, ScheduledTask, ScheduleState};
+use DateTimeZone;
 use Componenta\Scheduler\Testing\{StoreConformance, StoreFixture};
 use RuntimeException;
 
@@ -30,10 +31,22 @@ function calendarConformanceCases(): array
                 [...$expected, '2026-10-27T01:30:00Z'],
                 array_values(array_diff($expected, ['2026-03-29T04:00:00Z'])),
             ];
-            foreach ($faults as $dates) {
-                // Use a finite, independent set of instants to simulate the
-                // behavior of a codec that reconstructed the wrong recurrence.
-                $broken = new DateListSchedule(...array_map(at(...), $dates));
+            // Exercise actual alternative offset policies as well as independent
+            // literal sets. A coincident manual date must not mask either error.
+            $schedules = array_map(static fn (array $dates): DateListSchedule => new DateListSchedule(...array_map(at(...), $dates)), $faults);
+            foreach ([[CronGapPolicy::Skip, CronFoldPolicy::Later], [CronGapPolicy::AtTransition, CronFoldPolicy::Earlier], [CronGapPolicy::AtTransition, CronFoldPolicy::Both]] as [$gap, $fold]) {
+                $cron = new CronSchedule('30 2 * * *', new DateTimeZone('Europe/Stockholm'), $gap, $fold);
+                $schedules[] = new ExcludedSchedule(
+                    new CompositeSchedule(
+                        new BoundedSchedule($cron, at('2026-03-28T00:00:00Z'), at('2026-03-30T23:59:59Z')),
+                        new BoundedSchedule($cron, at('2026-10-24T00:00:00Z'), at('2026-10-26T23:59:59Z')),
+                        new DateListSchedule(at('2026-03-28T01:30:00Z'), at('2026-03-29T04:00:00Z'), at('2026-10-25T02:00:00Z')),
+                    ),
+                    ExclusionWindow::instant(at('2026-03-30T00:30:00Z')),
+                    ExclusionWindow::instant(at('2026-10-24T00:30:00Z')),
+                );
+            }
+            foreach ($schedules as $broken) {
                 $applied = false;
                 $fixture = faultFixture('core', static function (string $method, int $ordinal, mixed $result) use ($broken, &$applied): mixed {
                     if ($method !== 'state' || $ordinal !== 1) { return $result; }

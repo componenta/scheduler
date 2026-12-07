@@ -27,7 +27,8 @@ registration, six outbox slots and a six-run batch. Run it for adapters that
 support all of the built-in cron, bounded, excluded, composite and date-list
 schedule definitions. A fixed UTC oracle spanning the 2026 Stockholm gap and
 fold checks both lookup directions, including exact fractional boundaries,
-calendar policies, deduplication, exclusions and bounds after registration,
+calendar policies, deduplication of a non-transition occurrence, exclusions
+and bounds after registration,
 due reads, pause/resume and exhaustion. All six staged occurrences must retain
 their identities and payloads. This finite profile is not a proof of arbitrary
 codec equivalence or real restart durability.

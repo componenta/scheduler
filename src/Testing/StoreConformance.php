@@ -467,7 +467,9 @@ final class StoreConformance
                 $cron = new CronSchedule('30 2 * * *', new DateTimeZone('Europe/Stockholm'), CronGapPolicy::AtTransition, CronFoldPolicy::Later);
                 $spring = new BoundedSchedule($cron, $date('2026-03-28T00:00:00Z'), $date('2026-03-30T23:59:59Z'));
                 $autumn = new BoundedSchedule($cron, $date('2026-10-24T00:00:00Z'), $date('2026-10-26T23:59:59Z'));
-                $extra = new DateListSchedule($date('2026-03-29T01:00:00Z'), $date('2026-03-29T04:00:00Z'), $date('2026-10-25T02:00:00Z'));
+                // Duplicate an ordinary occurrence, not a DST transition: neither
+                // offset policy may be masked by an explicit manual date.
+                $extra = new DateListSchedule($date('2026-03-28T01:30:00Z'), $date('2026-03-29T04:00:00Z'), $date('2026-10-25T02:00:00Z'));
                 $schedule = new ExcludedSchedule(
                     new CompositeSchedule($spring, $autumn, $extra),
                     ExclusionWindow::instant($date('2026-03-30T00:30:00Z')),
