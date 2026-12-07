@@ -843,3 +843,36 @@ target. No thresholds or mutator exclusions were changed.
   bytes after every mutation and reran the four tests successfully. This
   is not a new complete MSI measurement. No source, dependency, timeout
   classification, mutator exclusion or threshold is changed in this revision.
+
+
+## Post-isolation quality gates and due-page conformance
+
+- Commit 6d9ea725165365baaefef233398c680c8c197182 passed
+  [CI run 47909724882](https://github.com/componenta/scheduler/actions/runs/47909724882):
+  278 scenarios, zero standalone failures or diagnostics, three platforms,
+  cold-autoload regression, PHPStan max, 18 benchmark smoke subjects,
+  and 1611/1622 executable lines (99.3218%).
+- [Infection run 47909724751](https://github.com/componenta/scheduler/actions/runs/47909724751)
+  passed both unchanged gates: 3360 generated, 3021 killed by tests,
+  279 escaped, 11 uncovered, 4 errors, 45 timeouts, MSI 90.03%,
+  covered-code MSI 90.33%. The strict test-killed fraction is 89.91%.
+  The 40 additional detected mutations are confirmed by the full run.
+- Recovered all 66 PHP source files from the ce5f557 coverage artifact;
+  their Git blob-SHA/path manifest digest (a8c8bce81b51bca6) matches the
+  6d9ea72 tree. All 66 source files passed PHP 8.4.24 lint.
+- The previous due-order conformance scenario did not observe selection
+  after resume or at the future cursor. Six deliberately faulty public
+  adapter observations therefore went unexercised. Strengthened the
+  existing scenario to check resumed selection, the last microsecond
+  before the future cursor, exact inclusion, chronological rather than
+  global ID ordering, complete future snapshot metadata, and the bounded
+  chronological prefix. The test-local fault adapter rejects all six
+  bad observations with the expected diagnostics. All nine core profile
+  scenarios pass on MemoryStore using a standalone PHP 8.4.24 harness
+  with equivalent fixture helpers. Seven individually introduced changes
+  (two future-cursor offsets and five removed checks) were detected;
+  one produced an undefined-array-key diagnostic rather than a normal
+  assertion failure. Restored source bytes after each experiment.
+  This is focused sensitivity evidence, not a new complete MSI measurement.
+  No scheduler runtime implementation, dependency, profile capacity,
+  mutator exclusion or threshold is changed.

@@ -50,6 +50,13 @@ empty authority, including no tombstones, and the scenario sets its time to a
 fixed UTC instant before acting. A factory must not reserve IDs shared with
 other scenarios. The core suite checks the public behavior, not MemoryStore's
 object identity, private indexes, acquisition rotation order or count properties.
+The due-page scenario checks that resume restores selection, a second pause
+removes it again, and a future record remains absent one microsecond before
+its cursor but appears exactly at the cursor. The future ID sorts before
+older records, so chronological ordering takes precedence over binary ID
+ordering across unequal cursors. It checks the complete future snapshot and
+that truncating the page preserves the chronological prefix. The required
+fixture capacities and maximum page size are unchanged.
 The staged occurrence is compared against the original fixture values, not just
 against an earlier store response. Binary payload (including NUL and non-UTF-8
 bytes), handler alias, registration/occurrence ID and exact UTC instant must

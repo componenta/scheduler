@@ -52,7 +52,10 @@ final class StoreConformance
                 foreach (['2', '01', '10'] as $id) {
                     self::check($s->register(self::initial($id)), 'Registration failed.');
                 }
-                self::check($s->register(self::initial('future', 5)), 'Future registration failed.');
+                // Its ID sorts before all three earlier cursors. This distinguishes
+                // chronological due ordering from sorting by ID alone.
+                $future = self::initial('00-future', 5);
+                self::check($s->register($future), 'Future registration failed.');
                 self::check(!$s->register(self::initial('2', 9)), 'Duplicate registration changed identity.');
                 self::check($s->state('2')?->nextRun?->getTimestamp() === self::BASE, 'Duplicate changed cursor.');
                 self::check($s->due(self::at(-1), 3) === [], 'Future work is not due.');
@@ -66,6 +69,19 @@ final class StoreConformance
                 self::check($ids === ['10', '2'], 'Paused work appeared in due page.');
                 self::check($s->setPaused('01', false), 'Resume failed.');
                 self::check($s->state('01')?->revision === 2, 'Resume did not advance revision.');
+                $ids = array_map(static fn (ScheduleState $state): string => $state->task->id, $s->due(self::at(), 3));
+                self::check($ids === ['01', '10', '2'], 'Resumed work did not return to the due page.');
+                // Leave two older due records so the profile needs no larger
+                // page than the original three-record fixture permits.
+                self::check($s->setPaused('01', true), 'Second pause failed.');
+                $ids = array_map(static fn (ScheduleState $state): string => $state->task->id, $s->due(self::at(4, 999999), 3));
+                self::check($ids === ['10', '2'], 'Future work became due before its exact cursor.');
+                $due = $s->due(self::at(5), 3);
+                $ids = array_map(static fn (ScheduleState $state): string => $state->task->id, $due);
+                self::check($ids === ['10', '2', '00-future'], 'Wrong chronological due order at the future cursor.');
+                self::check(self::sameState($due[2], $future), 'Future due snapshot changed definition.');
+                $ids = array_map(static fn (ScheduleState $state): string => $state->task->id, $s->due(self::at(5), 2));
+                self::check($ids === ['10', '2'], 'Future work exceeded the due page limit.');
             },
             'store: registration definition survives lifecycle transitions' => static function (StoreFixture $f): void {
                 $s = $f->schedules;
