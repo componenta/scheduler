@@ -35,7 +35,14 @@ Infection uses `infection.json5.dist`, the default mutator profile, and
 mutation universe. The configuration has no source or mutator exclusions.
 `--only-covering-test-cases` narrows the executed tests to those covering each
 mutated line. A timed-out mutant counts as escaped, not killed. The workflow
-retains its detailed, summary and per-mutator reports. Inspect actual escaped
+retains its detailed, summary and per-mutator reports.
+The mutation script enables `--log-verbosity=all` so the retained detailed
+log identifies errored and killed mutants as well as escapes and timeouts.
+This changes the retained evidence, not the mutator profile or scoring.
+An errored mutant is counted as detected by Infection, but is not evidence
+that a behavioral assertion killed it. Keep the error count visible and
+inspect the individual diff; a diagnostic run with `--debug` may be needed
+for the underlying test-framework output. Inspect actual escaped
 mutants and errors before asserting the target has been met. For an escaped
 mutant with different observable behavior, add a public-contract regression;
 for a genuinely equivalent mutation, record the equivalence argument before
