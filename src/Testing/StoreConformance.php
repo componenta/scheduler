@@ -5,7 +5,15 @@ declare(strict_types=1);
 namespace Componenta\Scheduler\Testing;
 
 use Closure;
+use Componenta\Scheduler\BoundedSchedule;
 use Componenta\Scheduler\CommitResult;
+use Componenta\Scheduler\CompositeSchedule;
+use Componenta\Scheduler\CronFoldPolicy;
+use Componenta\Scheduler\CronGapPolicy;
+use Componenta\Scheduler\CronSchedule;
+use Componenta\Scheduler\DateListSchedule;
+use Componenta\Scheduler\ExcludedSchedule;
+use Componenta\Scheduler\ExclusionWindow;
 use Componenta\Scheduler\ConditionalPauseStoreInterface;
 use Componenta\Scheduler\Delivery;
 use Componenta\Scheduler\FailedOccurrence;
@@ -19,6 +27,7 @@ use Componenta\Scheduler\ReplacementResult;
 use Componenta\Scheduler\RetirementResult;
 use Componenta\Scheduler\ScheduledTask;
 use Componenta\Scheduler\ScheduleState;
+use Componenta\Scheduler\ScheduleInterface;
 use DateTimeImmutable;
 use DateTimeZone;
 use RuntimeException;
@@ -439,6 +448,97 @@ final class StoreConformance
                 self::check($f->outbox->acknowledge($delivery) && $f->outbox->claim(10) === null, 'Rejected pause left extra staged work.');
             },
         ]);
+    }
+
+    /**
+     * Optional built-in calendar codec profile: at least one registration, six
+     * outbox slots and six runs per plan. Supports cron, bounded, excluded,
+     * composite and date-list schedules with their declared offset policies.
+     *
+     * @param callable(): StoreFixture $fresh
+     * @return array<string, Closure(): void>
+     */
+    public static function calendarCases(callable $fresh): array
+    {
+        return self::bind($fresh, [
+            'store: complex calendar definition and DST policies survive storage' => static function (StoreFixture $f): void {
+                $s = $f->schedules;
+                $date = static fn (string $iso): DateTimeImmutable => new DateTimeImmutable($iso);
+                $cron = new CronSchedule('30 2 * * *', new DateTimeZone('Europe/Stockholm'), CronGapPolicy::AtTransition, CronFoldPolicy::Later);
+                $spring = new BoundedSchedule($cron, $date('2026-03-28T00:00:00Z'), $date('2026-03-30T23:59:59Z'));
+                $autumn = new BoundedSchedule($cron, $date('2026-10-24T00:00:00Z'), $date('2026-10-26T23:59:59Z'));
+                $extra = new DateListSchedule($date('2026-03-29T01:00:00Z'), $date('2026-03-29T04:00:00Z'), $date('2026-10-25T02:00:00Z'));
+                $schedule = new ExcludedSchedule(
+                    new CompositeSchedule($spring, $autumn, $extra),
+                    ExclusionWindow::instant($date('2026-03-30T00:30:00Z')),
+                    ExclusionWindow::instant($date('2026-10-24T00:30:00Z')),
+                );
+                // Literal UTC oracle: spring gap maps to 01:00Z; the later
+                // autumn fold is 01:30Z. Bounds, exclusions and duplicate
+                // manual occurrences must survive persistence independently.
+                $runs = array_map($date, [
+                    '2026-03-28T01:30:00Z',
+                    '2026-03-29T01:00:00Z',
+                    '2026-03-29T04:00:00Z',
+                    '2026-10-25T01:30:00Z',
+                    '2026-10-25T02:00:00Z',
+                    '2026-10-26T01:30:00Z',
+                ]);
+                $task = new ScheduledTask('calendar:v1', 'calendar.run', "\0\xffcalendar", $schedule, MissedRunPolicy::CatchUp);
+                $initial = new ScheduleState($task, 0, $runs[0]);
+                self::check($s->register($initial), 'Calendar registration failed.');
+                $stored = self::state($f, $task->id);
+                self::check(self::sameState($stored, $initial) && self::sameCalendar($stored->task->schedule, $runs), 'Calendar registration changed definition.');
+                $observed = $runs[5];
+                $f->setTime($observed);
+                $due = $s->due($observed, 1);
+                self::check(count($due) === 1 && self::sameState($due[0], $initial) && self::sameCalendar($due[0]->task->schedule, $runs), 'Calendar due snapshot changed definition.');
+                self::check($s->setPaused($task->id, true), 'Calendar pause failed.');
+                $paused = self::state($f, $task->id);
+                self::check(self::sameState($paused, new ScheduleState($task, 1, $runs[0], true)) && self::sameCalendar($paused->task->schedule, $runs), 'Calendar pause changed definition.');
+                self::check($s->setPaused($task->id, false), 'Calendar resume failed.');
+                $resumed = self::state($f, $task->id);
+                self::check(self::sameState($resumed, new ScheduleState($task, 2, $runs[0])) && self::sameCalendar($resumed->task->schedule, $runs), 'Calendar resume changed definition.');
+                self::check($s->commit((new Planner())->plan($resumed, $observed, 6)) === CommitResult::Committed, 'Calendar staging failed.');
+                $exhausted = self::state($f, $task->id);
+                self::check(self::sameState($exhausted, new ScheduleState($task, 3, null)) && self::sameCalendar($exhausted->task->schedule, $runs), 'Calendar advancement changed definition.');
+                $remaining = [];
+                foreach ($runs as $instant) {
+                    $occurrence = new Occurrence($task, $instant);
+                    $remaining[$occurrence->id] = $occurrence;
+                }
+                for ($i = 0; $i < 6; ++$i) {
+                    $delivery = self::claim($f);
+                    $expected = $remaining[$delivery->occurrence->id] ?? null;
+                    self::check($expected !== null && self::sameOccurrence($delivery->occurrence, $expected), 'Calendar staging changed occurrence identity or content.');
+                    unset($remaining[$delivery->occurrence->id]);
+                    self::check($f->outbox->acknowledge($delivery), 'Calendar acknowledgement failed.');
+                }
+                self::check($remaining === [] && $f->outbox->claim(10) === null, 'Calendar staging lost or invented work.');
+            },
+        ]);
+    }
+
+    /** @param non-empty-list<DateTimeImmutable> $runs */
+    private static function sameCalendar(ScheduleInterface $schedule, array $runs): bool
+    {
+        $before = $runs[0]->modify('-1 microsecond');
+        $cursor = $before;
+        foreach ($runs as $run) {
+            if ($schedule->nextRunAfter($cursor) != $run || $schedule->previousRunAtOrBefore($run) != $run) {
+                return false;
+            }
+            $cursor = $run;
+        }
+        if ($schedule->nextRunAfter($cursor) !== null || $schedule->previousRunAtOrBefore($before) !== null) {
+            return false;
+        }
+        for ($i = count($runs) - 1; $i > 0; --$i) {
+            if ($schedule->previousRunAtOrBefore($runs[$i]->modify('-1 microsecond')) != $runs[$i - 1]) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /** @param callable(): StoreFixture $fresh

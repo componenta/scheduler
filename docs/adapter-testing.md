@@ -22,6 +22,16 @@ concurrent writers or a bounded maintenance-only poll needs separate tests.
 | `StoreConformance::capacityCases($fresh)` | Exactly 1 outbox slot and 1 tombstone slot, at least 2 registrations, at least 3 attempts (or unlimited). |
 | `StoreConformance::conditionalPauseCases($fresh)` | Conditional pause capability, at least 2 registration and outbox slots and 1 tombstone; a second independent authority can be created within the same case. |
 
+The optional `StoreConformance::calendarCases($fresh)` profile requires one
+registration, six outbox slots and a six-run batch. Run it for adapters that
+support all of the built-in cron, bounded, excluded, composite and date-list
+schedule definitions. A fixed UTC oracle spanning the 2026 Stockholm gap and
+fold checks both lookup directions, including exact fractional boundaries,
+calendar policies, deduplication, exclusions and bounds after registration,
+due reads, pause/resume and exhaustion. All six staged occurrences must retain
+their identities and payloads. This finite profile is not a proof of arbitrary
+codec equivalence or real restart durability.
+
 The conditional-pause profile exercises the exact observed generation and
 revision, retained cursor and staged occurrences, invalidation of pre-pause
 plans, and rejection of stale, foreign, paused, missing, retired and exhausted
