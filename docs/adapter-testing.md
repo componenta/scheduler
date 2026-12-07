@@ -32,6 +32,12 @@ each poll must report `MaintenancePerformed` and retain exactly one new
 failure, then report `Idle` when no eligible work remains. Redrive through
 both acquisition methods must retain occurrence identity and use fresh tokens;
 a legacy null claim must still perform its configured maintenance.
+The exhausted-delay scenario checks that the final allowed acquisition can
+release with a nonzero delay. Unrelated fresh work remains acquirable; neither
+detailed nor legacy polling may quarantine the exhausted occurrence before
+its exact release deadline. At that deadline, invalid lease durations must
+be rejected without performing maintenance. A valid poll reports maintenance,
+preserves the occurrence and failure metadata, and the next poll is idle.
 Invalid lease durations are rejected before acquiring work.
 Use this profile only with the stated fixture configuration. It does not impose
 a universal quarantine limit or selection order, or require other adapters

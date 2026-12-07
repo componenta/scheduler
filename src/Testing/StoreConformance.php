@@ -456,6 +456,40 @@ final class StoreConformance
                 self::check($new->failureId !== $old->failureId && $new->attempts === 2 && self::sameOccurrence($new->occurrence, $old->occurrence) && $new->failedAt == self::at(10), 'Legacy maintenance changed failure identity.');
                 self::check($outbox->poll(5) === OutboxPollStatus::Idle, 'Legacy maintenance left eligible work.');
             },
+            'store: exhausted delayed work remains ineligible until the exact release deadline' => static function (StoreFixture $f): void {
+                $outbox = self::pollingPort($f);
+                $admin = $f->failures ?? throw new RuntimeException('Missing failure capability.');
+                $expected = self::stage($f, 'poll-delayed');
+                $first = self::pollDelivery($outbox, 5);
+                self::check(self::sameOccurrence($first->occurrence, $expected) && $first->attempt === 1 && $first->leaseUntil == self::at(5), 'Incorrect initial delayed-work acquisition.');
+                self::check($outbox->release($first), 'Initial delayed-work acquisition could not release.');
+                $last = self::claim($f, 5);
+                self::check(self::sameOccurrence($last->occurrence, $expected) && $last->attempt === 2 && $last->token !== $first->token && $last->leaseUntil == self::at(5), 'Incorrect final delayed-work acquisition.');
+                $f->setTime(self::at(0, 250000));
+                self::check($outbox->release($last, 3), 'Final delayed-work acquisition could not release.');
+                self::check($admin->failure($expected->id) === null, 'Final release quarantined work immediately.');
+                // The unrelated fresh occurrence must remain acquirable even
+                // though the first occurrence has used its attempt budget.
+                $fresh = self::stage($f, 'poll-fresh');
+                $delivery = self::pollDelivery($outbox, 5);
+                self::check(self::sameOccurrence($delivery->occurrence, $fresh) && $delivery->attempt === 1 && $delivery->leaseUntil == self::at(5, 250000), 'Delayed exhausted work blocked or changed fresh acquisition.');
+                self::check($admin->failure($expected->id) === null, 'Fresh acquisition quarantined delayed work early.');
+                self::check($outbox->acknowledge($delivery), 'Fresh acquisition could not acknowledge.');
+                $f->setTime(self::at(3, 249999));
+                self::check($outbox->claim(5) === null && $admin->failure($expected->id) === null, 'Legacy claim bypassed exhausted release delay.');
+                self::check($outbox->poll(5) === OutboxPollStatus::Idle && $admin->failure($expected->id) === null, 'Detailed poll bypassed exhausted release delay.');
+                $f->setTime(self::at(3, 250000));
+                foreach ([0, 604801] as $invalid) {
+                    self::reject(static fn () => $outbox->poll($invalid));
+                    self::check($admin->failures() === [], 'Rejected detailed poll performed maintenance.');
+                }
+                self::check($outbox->poll(5) === OutboxPollStatus::MaintenancePerformed, 'Exhausted delay did not yield maintenance at its deadline.');
+                $failure = $admin->failure($expected->id) ?? throw new RuntimeException('Missing delayed failure.');
+                self::check(self::sameOccurrence($failure->occurrence, $expected) && $failure->attempts === 2 && $failure->failedAt == self::at(3, 250000), 'Delayed quarantine changed occurrence metadata.');
+                self::check($outbox->poll(5) === OutboxPollStatus::Idle, 'Completed delayed maintenance did not become idle.');
+                $page = $admin->failures();
+                self::check(count($page) === 1 && $page[0]->failureId === $failure->failureId && self::sameOccurrence($page[0]->occurrence, $expected) && $page[0]->attempts === 2 && $page[0]->failedAt == self::at(3, 250000), 'Completed delayed maintenance changed its retained failure.');
+            },
         ]);
     }
 

@@ -58,6 +58,48 @@ function pollingConformanceCases(): array
         return new StoreFixture($store, $port, static function (DateTimeImmutable $time) use ($clock): void { $clock->time = $time; }, $port);
     };
     return array_merge(StoreConformance::pollingCases($fresh), [
+        'detailed polling profile detects premature final-release quarantine and invalid maintenance' => static function () use ($fresh): void {
+            $scenario = 'store: exhausted delayed work remains ineligible until the exact release deadline';
+            // A real premature-release defect is not detected by either of
+            // the two original polling traces: their final releases have no delay.
+            $shorten = static fn (MemoryStore $s, Delivery $d): bool => $s->release($d);
+            foreach (StoreConformance::pollingCases(static fn (): StoreFixture => $fresh(null, static fn (MemoryStore $s): PollingConformanceProbe => new PollingConformanceProbe($s, 'release', 2, $shorten))) as $name => $case) {
+                if ($name !== $scenario) { $case(); }
+            }
+            $idle = static fn (): OutboxPollStatus => OutboxPollStatus::Idle;
+            $progress = static fn (): OutboxPollStatus => OutboxPollStatus::MaintenancePerformed;
+            $earlyFailure = static fn (MemoryStore $s, mixed $arg, Delivery $d): FailedOccurrence => new FailedOccurrence($d->occurrence, 'early', 2, $d->leaseUntil);
+            $invalidMaintenance = static function (MemoryStore $s): never {
+                $s->poll(5);
+                throw new \InvalidArgumentException('Rejected lease after maintenance.');
+            };
+            foreach ([
+                ['release', 2, $shorten, 'Fresh acquisition quarantined delayed work early.'],
+                ['failure', 1, $earlyFailure, 'Final release quarantined work immediately.'],
+                ['failure', 2, $earlyFailure, 'Fresh acquisition quarantined delayed work early.'],
+                ['claim', 2, static fn (MemoryStore $s, int $seconds, Delivery $d): Delivery => $d, 'Legacy claim bypassed exhausted release delay.'],
+                ['failure', 3, $earlyFailure, 'Legacy claim bypassed exhausted release delay.'],
+                ['poll', 3, $progress, 'Detailed poll bypassed exhausted release delay.'],
+                ['failure', 4, $earlyFailure, 'Detailed poll bypassed exhausted release delay.'],
+                ['poll', 4, $idle, 'Invalid argument was accepted.'],
+                ['poll', 5, $idle, 'Invalid argument was accepted.'],
+                ['poll', 4, $invalidMaintenance, 'Rejected detailed poll performed maintenance.'],
+                ['poll', 5, $invalidMaintenance, 'Rejected detailed poll performed maintenance.'],
+                ['poll', 6, $idle, 'Exhausted delay did not yield maintenance at its deadline.'],
+                ['poll', 6, $progress, 'Missing delayed failure.'],
+                ['failure', 5, static fn (MemoryStore $s, string $id): FailedOccurrence => new FailedOccurrence(($s->failure($id) ?? throw new RuntimeException('Negative control had no failure.'))->occurrence, 'wrong-attempt', 1, at('2026-01-01T00:00:03.250000Z')), 'Delayed quarantine changed occurrence metadata.'],
+                ['poll', 7, $progress, 'Completed delayed maintenance did not become idle.'],
+                ['failures', 3, static fn (): array => [], 'Completed delayed maintenance changed its retained failure.'],
+            ] as [$method, $ordinal, $fault, $diagnostic]) {
+                $probe = null;
+                $fixture = $fresh(null, static function (MemoryStore $s) use ($method, $ordinal, $fault, &$probe): PollingConformanceProbe {
+                    return $probe = new PollingConformanceProbe($s, $method, $ordinal, $fault);
+                });
+                $case = StoreConformance::pollingCases(static fn (): StoreFixture => $fixture)[$scenario];
+                same(throws(RuntimeException::class, $case)->getMessage(), $diagnostic);
+                same($probe?->applied, true);
+            }
+        },
         'detailed polling profile accepts bounded readiness promotion' => static function () use ($fresh): void {
             foreach ([1, 7] as $budget) {
                 foreach (StoreConformance::pollingCases(static fn (): StoreFixture => $fresh($budget)) as $case) { $case(); }

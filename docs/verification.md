@@ -905,3 +905,31 @@ target. No thresholds or mutator exclusions were changed.
   full repository PHPUnit, PHPStan and Infection are delegated to CI.
   Only portable acceptance helpers, tests and documentation change. No
   scheduling or outbox runtime behavior, dependency or quality gate changes.
+
+
+## Exhausted release-delay boundary in the polling profile
+
+- Commit 29ac076a78af767215cb4056d2e4c6d1d2460aa5 passed
+  [CI run 47933524659](https://github.com/componenta/scheduler/actions/runs/47933524659):
+  283 named cases, zero standalone failures or diagnostics, three platforms,
+  cold-autoload regression, PHPStan max, 18 benchmark smoke subjects and
+  1698/1710 executable lines (99.2982%). The mutation run for this revision
+  was still in progress at the time of this check.
+- The previous two detailed polling traces did not test a nonzero release
+  delay on the final allowed acquisition. A negative-control adapter that
+  discards the delay on its second release passes both previous traces but
+  fails the added scenario because fresh acquisition quarantines the
+  exhausted occurrence too early.
+- The new scenario exercises the final release, unrelated fresh acquisition,
+  one microsecond before delayed eligibility, both invalid lease boundaries,
+  quarantine at the exact delayed instant, and retained failure metadata.
+  Sixteen targeted faulty adapter interactions, including two that perform
+  maintenance before throwing an invalid-argument exception, were rejected
+  with the expected diagnostics.
+- The local 66-source manifest digest (b732e838c3b162dc) matched the published
+  29ac076 tree before the change. PHP 8.4.24 lint passed on both changed PHP
+  files. All 51 existing profile executions and the three polling scenarios
+  on unlimited, 1 and 7 promotion budgets (9 positive traces) passed on the
+  standalone harness with equivalent fixture helpers. All original polling
+  negative controls also passed. No runtime source, public interface,
+  dependencies, fixture capacities or quality thresholds changed.
