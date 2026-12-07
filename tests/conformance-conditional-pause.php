@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace Componenta\Scheduler\Tests;
 
 use Closure;
-use Componenta\Scheduler\{CommitResult, ConditionalPauseStoreInterface, MemoryStore, RegistrationStatus, ReplacementResult, RetirementResult, SchedulePlan, ScheduleState};
+use Componenta\Scheduler\{CommitResult, ConditionalPauseStoreInterface, MemoryStore, RegistrationStatus, ReplacementResult, RetirementResult, SchedulePlan, ScheduleState, ScheduleStoreInterface};
 use Componenta\Scheduler\Testing\{StoreConformance, StoreFixture};
 use DateTimeImmutable;
 use RuntimeException;
@@ -13,15 +13,20 @@ use RuntimeException;
 /** Fault-injection adapter, retaining the underlying authoritative store. */
 final readonly class ConditionalPauseProbe implements ConditionalPauseStoreInterface
 {
-    public function __construct(private MemoryStore $store, private Closure $pause) {}
-    public function register(ScheduleState $initial): bool { return $this->store->register($initial); }
-    public function state(string $taskId): ?ScheduleState { return $this->store->state($taskId); }
-    public function status(string $taskId): RegistrationStatus { return $this->store->status($taskId); }
-    public function retire(string $taskId): RetirementResult { return $this->store->retire($taskId); }
-    public function replace(string $taskId, ScheduleState $initial): ReplacementResult { return $this->store->replace($taskId, $initial); }
-    public function setPaused(string $taskId, bool $paused): bool { return $this->store->setPaused($taskId, $paused); }
-    public function due(DateTimeImmutable $at, int $limit): array { return $this->store->due($at, $limit); }
-    public function commit(SchedulePlan $plan): CommitResult { return $this->store->commit($plan); }
+    private ScheduleStoreInterface $port;
+
+    public function __construct(private MemoryStore $store, private Closure $pause, ?ScheduleStoreInterface $port = null)
+    {
+        $this->port = $port ?? $store;
+    }
+    public function register(ScheduleState $initial): bool { return $this->port->register($initial); }
+    public function state(string $taskId): ?ScheduleState { return $this->port->state($taskId); }
+    public function status(string $taskId): RegistrationStatus { return $this->port->status($taskId); }
+    public function retire(string $taskId): RetirementResult { return $this->port->retire($taskId); }
+    public function replace(string $taskId, ScheduleState $initial): ReplacementResult { return $this->port->replace($taskId, $initial); }
+    public function setPaused(string $taskId, bool $paused): bool { return $this->port->setPaused($taskId, $paused); }
+    public function due(DateTimeImmutable $at, int $limit): array { return $this->port->due($at, $limit); }
+    public function commit(SchedulePlan $plan): CommitResult { return $this->port->commit($plan); }
     public function pauseIfCurrent(ScheduleState $expected): bool { return ($this->pause)($this->store, $expected); }
 }
 
