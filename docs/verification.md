@@ -569,3 +569,32 @@ target. No thresholds or mutator exclusions were changed.
   previously published tests, so full 209-case validation and current
   mutation/coverage metrics require CI. No dependency, mutation exclusions
   or quality threshold changed.
+
+## Readiness promotion budget audit
+
+- Base 40fad704fd2b075df889956a40bd0d909702e302 passed
+  [CI run 47810819894](https://github.com/componenta/scheduler/actions/runs/47810819894):
+  209 scenarios, all three platform configurations, PHPStan max, PHPBench
+  smoke and 1295/1307 executable lines (99.0819%). Its mutation run was
+  still in progress when this audit began.
+- Added an opt-in promotion budget independent of the quarantine budget.
+  The default retains eager promotion. A partial promotion cannot expose
+  an incorrectly ordered prefix; no occurrence is settled or acquired
+  before the order is complete. Completed derived index work is retained.
+  Explicitly documented the latency/progress trade-off and the possibility
+  of deferred delivery under sustained expiry influx.
+- Four regression scenarios cover exact budget boundaries, different
+  deadline and rotation orders, mutation of index membership between
+  partial polls, clock rollback and stale fencing, combined budgets,
+  redrive and a 5,000-operation independent readiness model. Three of
+  these scenarios failed before implementation. All four passed after.
+- Seven independently applied guard/counter/watermark modifications
+  were detected by focused tests without timeouts; original bytes were
+  restored. Local PHP 8.4.24: 189 available standalone scenarios, zero
+  failures or diagnostics; 98 available PHP files linted. The restored
+  local checkout lacks some earlier tests; full 213-case validation,
+  PHPStan and current mutation/coverage metrics require CI.
+- Reproducible mass-expiry benchmark extended with an independent promotion
+  budget. Six 30,000-entry expiry runs and a released-entry run retained
+  every failure identity. No dependency, mutation exclusion or quality
+  threshold changed.

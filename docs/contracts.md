@@ -351,6 +351,24 @@ therefore possible even when more eligible work remains. Rotation order,
 fencing, eligibility and shared capacity accounting are unchanged. The
 budget is not a bound on readiness promotion, total memory or wall time.
 
+An independent optional MemoryStore `maxPromotionsPerClaim` bounds the
+number of waiting-index entries moved into the ready index per claim.
+A positive integer selects the limit; null retains eager promotion.
+The store observes authoritative time before promotion. If due waiting
+entries remain at the budget boundary, no ready prefix is exposed: the
+poll returns null without an acquisition or quarantine. This preserves
+rotation order regardless of the waiting heap's deadline order. The
+derived readiness watermark and completed index transfers are retained;
+the authoritative occurrence snapshots, tokens, attempts and deadlines
+are unchanged. Other operations continue to use authoritative expiry,
+including after a clock rollback, and can update either index between
+polls. Completing the last needed transfer at the exact limit permits
+normal acquisition in the same poll. At fixed time and with finite
+unchanged membership, repeated polling completes promotion. Continuous
+influx of eligible waiting entries faster than the promotion budget may
+defer acquisition indefinitely. These are opt-in cooperative work
+budgets, not scheduling fairness, byte or latency guarantees.
+
 A failure retains an immutable occurrence snapshot, positive acquisition count,
 store-authoritative microsecond observation time and an opaque failure generation
 ID. No business failure or lack of external effect is inferred. A released

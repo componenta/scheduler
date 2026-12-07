@@ -60,17 +60,26 @@ final class PendingIndex
 
     /**
      * Advance the derived readiness watermark, then traverse eligible IDs in
-     * rotation order. The authoritative clock has already been sampled by the
+     * rotation order. If a positive promotion budget is exhausted with more
+     * due waiting entries, yield nothing rather than expose a partial order.
+     * The authoritative clock has already been sampled by the
      * store. The caller must not mutate this index and resume this traversal.
      *
      * @return \Generator<int, string, mixed, void>
      */
-    public function eligible(int $now): \Generator
+    public function eligible(int $now, ?int $maxPromotions = null): \Generator
     {
         $this->observed = max($this->observed, $now);
+        $remaining = $maxPromotions;
         while (($id = $this->waiting->firstAtOrBefore($this->observed)) !== null) {
+            if ($remaining === 0) {
+                return;
+            }
             $this->waiting->remove($id);
             $this->ready->set($id, $this->orders[$id]);
+            if ($remaining !== null) {
+                --$remaining;
+            }
         }
         yield from $this->ready->keysAtOrBefore(PHP_INT_MAX);
     }

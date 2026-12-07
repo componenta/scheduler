@@ -425,6 +425,19 @@ is empty. This option limits quarantine preparation, not total readiness
 promotion, process memory, or elapsed time. It does not change delivery
 attempt limits, the shared capacity or the rotation order.
 
+For mass expiry of leases or deferred releases, MemoryStore also accepts
+`maxPromotionsPerClaim: 256`. This independent positive limit bounds moves
+from the waiting index to the ready index during one poll; null (default)
+preserves eager promotion. If eligible waiting entries remain, the poll
+returns null without issuing a claim or quarantining any occurrence. The
+next poll resumes promotion. This preserves the complete rotation order
+rather than issuing an acquisition from an incomplete ready set. A poll
+that completes promotion can proceed to normal acquisition or quarantine.
+A sufficiently small budget can defer even already-ready work across many
+polls and, under sustained readiness influx, indefinitely. Choose it for
+latency-sensitive cooperative polling, not as a throughput guarantee.
+Together the two budgets bound their respective work, not total time or bytes.
+
 `FailedOutboxStoreInterface` exposes `failure($occurrenceId)` and bounded,
 binary-ID-ordered `failures(afterId: ..., limit: ...)` pages. A `FailedOccurrence`
 retains the original occurrence, a distinct failure ID, acquisition count and

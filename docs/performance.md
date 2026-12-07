@@ -258,3 +258,34 @@ over heap usage at the start of an individual poll; it is not overall peak
 memory or a bound on retained failure storage. Readiness promotion can
 still dominate the first mass-expiry poll. These are illustrative
 measurements rather than timing or byte guarantees.
+
+## Optional readiness promotion batches
+
+The quarantine budget does not bound the eager movement of expired or
+released waiting entries into the ready index. MemoryStore now optionally
+limits that movement with `maxPromotionsPerClaim`. When promotion is
+incomplete the poll returns no acquisition, preserving rotation order
+rather than dispatching from an incomplete ready set. The default null
+keeps the existing eager behavior. Quarantine preparation has its own
+independent budget.
+
+```sh
+php -d opcache.enable_cli=0 benchmarks/QuarantineBatch.php 30000 256 expired unlimited
+php -d opcache.enable_cli=0 benchmarks/QuarantineBatch.php 30000 256 expired 256
+```
+
+Local PHP 8.4.24 CLI, OPcache disabled, three fresh processes per
+configuration, 30,000 simultaneously expired acquisitions:
+
+| Promotion budget | Polls | Promotion-only polls | Median of maximum poll duration | Median total maintenance |
+| --- | ---: | ---: | ---: | ---: |
+| unlimited | 118 | 0 | 235.138 ms | 689.950 ms |
+| 256 | 235 | 117 | 12.116 ms | 729.482 ms |
+
+The largest additional per-poll heap peak remained 1,458,232 bytes in
+both configurations. All six runs checked all retained occurrence IDs
+and capacity accounting. An additional released-lease run with both
+budgets set to 256 required 118 polls, none promotion-only. The result
+trades latency spikes for additional polls and possible delayed
+acquisition. It does not bound array reallocations, total time or memory,
+and sustained readiness influx can postpone delivery. No timing gate.
