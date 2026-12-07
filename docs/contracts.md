@@ -336,6 +336,26 @@ The downstream effect may have been accepted even when dispatch throws; all
 redeliveries preserve occurrence identity. The policy controls the next eligible
 publication time, not the execution of a business operation or its retry budget.
 
+### Detailed polling capability
+
+`PollingOutboxStoreInterface` extends the existing acquisition contract with
+`poll(leaseSeconds): Delivery|OutboxPollStatus`. It uses the same authoritative
+clock and atomic transition as `claim`; a delivery has exactly the same ownership
+guarantees. A maintenance-only result confirms actual progress without acquisition
+and invites another poll, even if it just finished the last exhausted record.
+Idle means no eligible work at the poll observation, not an empty outbox or a
+guarantee against concurrently arriving work. A capable store must not report
+Idle merely because a maintenance budget stopped selection. MemoryStore returns
+MaintenancePerformed when it quarantined one or more entries without acquiring
+an item. Its `claim()` maps both non-delivery statuses to null.
+
+`OutboxPublisher::pollOne()` performs exactly one acquisition poll and at most
+one dispatch, using the optional capability when available. Legacy stores use
+`claim` and map a null result to `PublishPollResult::IndeterminateIdle`. Both
+paths retain existing publication, retry, lease-lost and exception semantics.
+`publishOne()` and `PublishResult` are unchanged. Neither method loops or renews
+a lease implicitly; callers own the poll budget and backoff.
+
 ### Bounded acquisition profile
 
 `MemoryStore(maxDeliveryAttempts: null)` preserves the unbounded acquisition

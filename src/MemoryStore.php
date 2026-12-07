@@ -15,7 +15,7 @@ use InvalidArgumentException;
 use Psr\Clock\ClockInterface;
 
 /** Process-local reference adapter. No durability or cross-process synchronization. */
-final class MemoryStore implements ConditionalPauseStoreInterface, OutboxStoreInterface, FailedOutboxStoreInterface
+final class MemoryStore implements ConditionalPauseStoreInterface, PollingOutboxStoreInterface, FailedOutboxStoreInterface
 {
     /** @deprecated Default policy ceiling, not a universal maximum. */
     public const MAX_LEASE_SECONDS = DeliveryLimits::DEFAULT_MAX_SECONDS;
@@ -254,6 +254,12 @@ final class MemoryStore implements ConditionalPauseStoreInterface, OutboxStoreIn
 
     public function claim(int $leaseSeconds): ?Delivery
     {
+        $result = $this->poll($leaseSeconds);
+        return $result instanceof Delivery ? $result : null;
+    }
+
+    public function poll(int $leaseSeconds): Delivery|OutboxPollStatus
+    {
         if (!$this->deliveryLimits->acceptsLease($leaseSeconds)) {
             throw new InvalidArgumentException('Lease outside the configured duration range.');
         }
@@ -298,7 +304,7 @@ final class MemoryStore implements ConditionalPauseStoreInterface, OutboxStoreIn
             return $delivery;
         }
         $this->quarantine($exhausted);
-        return null;
+        return $exhausted === [] ? OutboxPollStatus::Idle : OutboxPollStatus::MaintenancePerformed;
     }
 
     /** @param array<string, FailedOccurrence> $exhausted */

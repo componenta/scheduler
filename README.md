@@ -431,7 +431,17 @@ poll; null (default) imposes no such ceiling. After reaching the limit, an
 immediately following fresh item can still be acquired, but encountering
 another exhausted item ends the poll without an acquisition. Keep polling:
 `claim() === null` and publisher `Idle` do not prove the eligible backlog
-is empty. This option limits quarantine preparation, not total readiness
+is empty. Use `OutboxPublisher::pollOne()` when a polling loop needs to
+observe maintenance-only progress. It returns `PublishPollResult::MaintenancePerformed`
+when storage made progress but no occurrence was acquired; poll again within
+your loop's budget. `Idle` means no eligible work at that observation, not
+an empty queue. Legacy stores return `IndeterminateIdle` on a null claim.
+`Published` and `LeaseLost` keep their existing meaning. The optional
+`PollingOutboxStoreInterface::poll()` provides the corresponding storage
+capability, implemented by MemoryStore. The original `claim()` and
+`publishOne()` APIs keep their nullable/legacy result semantics.
+
+This option limits quarantine preparation, not total readiness
 promotion, process memory, or elapsed time. It does not change delivery
 attempt limits, the shared capacity or the rotation order.
 

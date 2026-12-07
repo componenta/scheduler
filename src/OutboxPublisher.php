@@ -33,6 +33,32 @@ final readonly class OutboxPublisher
         if ($delivery === null) {
             return PublishResult::Idle;
         }
+        return $this->publish($delivery);
+    }
+
+    /** Poll once, preserving maintenance-only progress when supported by the store. */
+    public function pollOne(): PublishPollResult
+    {
+        if (!$this->store instanceof PollingOutboxStoreInterface) {
+            return match ($this->publishOne()) {
+                PublishResult::Idle => PublishPollResult::IndeterminateIdle,
+                PublishResult::Published => PublishPollResult::Published,
+                PublishResult::LeaseLost => PublishPollResult::LeaseLost,
+            };
+        }
+        $result = $this->store->poll($this->leaseSeconds);
+        if ($result instanceof OutboxPollStatus) {
+            return match ($result) {
+                OutboxPollStatus::Idle => PublishPollResult::Idle,
+                OutboxPollStatus::MaintenancePerformed => PublishPollResult::MaintenancePerformed,
+            };
+        }
+        return $this->publish($result) === PublishResult::Published
+            ? PublishPollResult::Published : PublishPollResult::LeaseLost;
+    }
+
+    private function publish(Delivery $delivery): PublishResult
+    {
         try {
             $this->dispatcher->dispatch($delivery->occurrence);
         } catch (Throwable $failure) {
