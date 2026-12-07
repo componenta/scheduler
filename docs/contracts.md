@@ -338,6 +338,19 @@ claim token and failure snapshots) before committing the encountered quarantines
 and optional acquisition together. Clock high-water observation is independent.
 No failure is quarantined solely because time passes without polling.
 
+MemoryStore optionally limits the number of exhausted entries transferred to
+failed storage by a single claim via `maxQuarantinesPerClaim`. A positive
+integer bounds preparation of failure snapshots; null (the default) retains
+unbounded maintenance. Upon encountering an exhausted entry after that
+budget is filled, the poll commits only the prepared prefix and returns
+null; it does not skip the remaining exhausted entry. A claimable item
+immediately following the full prefix may still be acquired atomically
+with the prepared maintenance. If preparing that acquisition throws, none
+of the prepared failures are committed. A maintenance-only return is
+therefore possible even when more eligible work remains. Rotation order,
+fencing, eligibility and shared capacity accounting are unchanged. The
+budget is not a bound on readiness promotion, total memory or wall time.
+
 A failure retains an immutable occurrence snapshot, positive acquisition count,
 store-authoritative microsecond observation time and an opaque failure generation
 ID. No business failure or lack of external effect is inferred. A released

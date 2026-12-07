@@ -226,3 +226,35 @@ retained heap was 528,440 bytes (about 516 KiB) at 30,000 IDs and 20,536
 bytes at 1,000 IDs. These are local stable-membership measurements, not
 latency guarantees. A write-heavy workload that changes membership before
 every read still needs repeated sorting. No wall-clock gate is imposed.
+
+## Optional quarantine batches
+
+A poll may otherwise prepare failure snapshots for the entire exhausted
+eligible prefix. An optional positive MemoryStore `maxQuarantinesPerClaim`
+bounds that preparation while preserving atomicity and rotation order.
+The default remains unlimited. In a bounded configuration, a maintenance-only
+poll can leave eligible work behind; callers must keep polling.
+
+```sh
+php -d opcache.enable_cli=0 benchmarks/QuarantineBatch.php 30000 unlimited released
+php -d opcache.enable_cli=0 benchmarks/QuarantineBatch.php 30000 256 released
+php -d opcache.enable_cli=0 benchmarks/QuarantineBatch.php 30000 unlimited expired
+php -d opcache.enable_cli=0 benchmarks/QuarantineBatch.php 30000 256 expired
+```
+
+Local PHP 8.4.24 CLI, one run per configuration, 30,000 real acquisitions
+followed by immediate release or simultaneous expiry:
+
+| Scenario | Batch | Polls | Maximum poll | Total maintenance | Maximum additional per-poll heap peak |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Released | unlimited | 1 | 508.633 ms | 508.633 ms | 20,278,904 B |
+| Released | 256 | 118 | 8.875 ms | 431.296 ms | 1,458,232 B |
+| Expired | unlimited | 1 | 787.094 ms | 787.094 ms | 20,278,936 B |
+| Expired | 256 | 118 | 204.048 ms | 612.573 ms | 1,458,232 B |
+
+Every run verified all 30,000 retained occurrence IDs and shared capacity
+accounting after each poll. The heap statistic is the largest increase
+over heap usage at the start of an individual poll; it is not overall peak
+memory or a bound on retained failure storage. Readiness promotion can
+still dominate the first mass-expiry poll. These are illustrative
+measurements rather than timing or byte guarantees.

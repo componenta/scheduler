@@ -46,6 +46,7 @@ final class MemoryStore implements ConditionalPauseStoreInterface, OutboxStoreIn
         private readonly ?int $maxDeliveryAttempts = null,
         private readonly PlanningLimits $planningLimits = new PlanningLimits(),
         private readonly DeliveryLimits $deliveryLimits = new DeliveryLimits(),
+        private readonly ?int $maxQuarantinesPerClaim = null,
     )
     {
         if (($outboxCapacity !== null && $outboxCapacity < 1) || ($scheduleCapacity !== null && $scheduleCapacity < 1) || ($retiredCapacity !== null && $retiredCapacity < 1)) {
@@ -53,6 +54,9 @@ final class MemoryStore implements ConditionalPauseStoreInterface, OutboxStoreIn
         }
         if ($maxDeliveryAttempts !== null && $maxDeliveryAttempts < 1) {
             throw new InvalidArgumentException('Delivery attempt limit must be positive.');
+        }
+        if ($maxQuarantinesPerClaim !== null && $maxQuarantinesPerClaim < 1) {
+            throw new InvalidArgumentException('Quarantine batch limit must be positive or null.');
         }
         $this->dueIndex = new IndexedMinHeap();
         $this->pendingIndex = new PendingIndex();
@@ -254,6 +258,11 @@ final class MemoryStore implements ConditionalPauseStoreInterface, OutboxStoreIn
         foreach ($this->pendingIndex->eligible($now) as $id) {
             $entry = $this->outbox[$id];
             if ($this->maxDeliveryAttempts !== null && $entry->attempts >= $this->maxDeliveryAttempts) {
+                // Stop before preparing another exhausted item. A fresh entry
+                // immediately following a full batch can still be acquired.
+                if ($this->maxQuarantinesPerClaim !== null && count($exhausted) >= $this->maxQuarantinesPerClaim) {
+                    break;
+                }
                 // The last acquisition token stays available after release but
                 // without a live deadline it grants no authority. Derive a distinct
                 // failure generation so stale administrative requests cannot settle

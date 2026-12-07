@@ -542,3 +542,30 @@ target. No thresholds or mutator exclusions were changed.
   mutation metrics require CI. See performance.md for measured scans
   and the new standalone benchmark. No API, dependencies, mutation
   configuration or thresholds changed.
+
+## Quarantine maintenance budget follow-up
+
+- Base 23da832c34a53937f332ed83e8c1d8d01fe58def passed
+  [CI run 47807155547](https://github.com/componenta/scheduler/actions/runs/47807155547):
+  206 scenarios, three platform configurations, PHPStan max, PHPBench and
+  1291/1303 executable lines (99.0790%). Its full Infection run was still
+  in progress when this audit began.
+- Added an opt-in positive quarantine preparation limit per MemoryStore
+  claim. Default null retains the previous behavior. Maintenance may return
+  null with eligible work remaining; a fresh item immediately after a
+  full prefix is still claimable atomically with the prefix.
+- Three new scenarios first failed before the option existed, then passed.
+  They verify bounded progress, order, publisher Idle/Published results,
+  capacity accounting, generation fencing after redrive, exact budget
+  followed by a fresh claim, rollback when deadline arithmetic fails,
+  invalid limits, unlimited behavior and delayed-release/expiry boundaries.
+  Seven independently injected modifications of the new guard or
+  termination behavior were detected without timeouts; original bytes
+  restored after each probe.
+- Local PHP 8.4.24 standalone: 185 available scenarios, zero failures
+  or diagnostics; 97 available PHP files linted. Four public-API benchmark
+  runs each preserved 30,000 occurrence IDs. See performance.md for measured
+  per-poll work and limitations. The restored local checkout lacks some
+  previously published tests, so full 209-case validation and current
+  mutation/coverage metrics require CI. No dependency, mutation exclusions
+  or quality threshold changed.

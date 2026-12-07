@@ -411,9 +411,19 @@ By default, the store does not limit publication attempts. Configure
 `new MemoryStore($clock, maxDeliveryAttempts: 5)` to allow at most five
 acquisitions per delivery cycle, counting expired and explicitly released
 claims. At the final acquisition the holder can still renew and acknowledge.
-If it expires or is released, the next eligible poll quarantines it instead
-of acquiring it again. A delayed release must first become eligible. The same
-poll can acquire another item; `null` means no acquisition, not no maintenance.
+If it expires or is released, a poll that encounters it while eligible
+quarantines it instead of acquiring it again. A delayed release must first
+become eligible. The same poll can acquire another item.
+
+For a large exhausted backlog, optionally set `maxQuarantinesPerClaim: 256`
+on MemoryStore. The positive integer limits newly quarantined records per
+poll; null (default) imposes no such ceiling. After reaching the limit, an
+immediately following fresh item can still be acquired, but encountering
+another exhausted item ends the poll without an acquisition. Keep polling:
+`claim() === null` and publisher `Idle` do not prove the eligible backlog
+is empty. This option limits quarantine preparation, not total readiness
+promotion, process memory, or elapsed time. It does not change delivery
+attempt limits, the shared capacity or the rotation order.
 
 `FailedOutboxStoreInterface` exposes `failure($occurrenceId)` and bounded,
 binary-ID-ordered `failures(afterId: ..., limit: ...)` pages. A `FailedOccurrence`

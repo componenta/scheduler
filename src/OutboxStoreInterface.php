@@ -13,7 +13,8 @@ interface OutboxStoreInterface
      * count, beginning at one (or one after an administrative redrive). Expiration uses
      * the store's time authority. A bounded delivery profile may also quarantine
      * exhausted eligible records without issuing a claim. Null means no acquisition,
-     * not necessarily no maintenance; quarantined records are retained.
+     * not necessarily no maintenance; quarantined records are retained. A maintenance
+     * budget may stop a poll before other eligible work is reached.
      *
      * @phpstan-impure
      */
