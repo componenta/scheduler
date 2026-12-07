@@ -18,7 +18,7 @@ concurrent writers or a bounded maintenance-only poll needs separate tests.
 | Method | Fixture profile |
 | --- | --- |
 | `StoreConformance::coreCases($fresh)` | At least 4 registrations, 3 outbox slots, 2 tombstones, at least 3 delivery attempts (or unlimited). |
-| `StoreConformance::boundedCases($fresh)` | Exactly 2 attempts per delivery cycle, room for 2 registrations and occurrences, administrative port exposed. |
+| `StoreConformance::boundedCases($fresh)` | Exactly 2 attempts per delivery cycle, room for 2 registrations and occurrences, administrative port exposed; both exhausted eligible records must be quarantinable in one poll. |
 | `StoreConformance::capacityCases($fresh)` | Exactly 1 outbox slot and 1 tombstone slot, at least 2 registrations, at least 3 attempts (or unlimited). |
 | `StoreConformance::conditionalPauseCases($fresh)` | Conditional pause capability, at least 2 registration and outbox slots and 1 tombstone; a second independent authority can be created within the same case. |
 
@@ -145,3 +145,14 @@ and the occurrence must not become claimable when the former lease expires.
 Negative controls cover both a false success that preserves ownership and a
 false success that revokes ownership but defers the occurrence instead of
 settling it. An immediate empty claim alone cannot prove terminal settlement.
+
+
+The bounded profile also requires terminal discard: a discarded generation
+must not redrive, discard again, or become claimable immediately or when
+its former lease would expire. The last allowed acquisition is still an
+ordinary live acquisition, not an exhausted failure: it must support
+renewal with the same token and attempt, remain fenced through its original
+deadline, and allow acknowledgement with the older snapshot of that renewed
+acquisition. Successful acknowledgement must prevent both later redelivery
+and quarantine. Negative controls use adapters that redrive instead of
+discarding, reject renewal of the final attempt, or reject its acknowledgement.

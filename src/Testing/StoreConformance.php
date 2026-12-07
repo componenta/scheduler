@@ -297,6 +297,10 @@ final class StoreConformance
                 self::check($new->attempts === 2 && $new->failedAt == self::at(5) && self::sameOccurrence($new->occurrence, $expected), 'Second failure snapshot changed.');
                 self::check($new->failureId !== $old->failureId && !$admin->discard($old) && !$admin->redrive($old), 'Old failure can settle a new generation.');
                 self::check($admin->discard($new) && $admin->failure($a->occurrence->id) === null, 'Discard failed.');
+                self::check(!$admin->discard($new) && !$admin->redrive($new), 'Discarded failure retained authority.');
+                self::check($f->outbox->claim(5) === null, 'Discarded occurrence was redelivered.');
+                $f->setTime(self::at(10));
+                self::check($f->outbox->claim(5) === null && $admin->failure($expected->id) === null, 'Discarded occurrence reappeared at its former lease deadline.');
             },
             'store: failure pages are bounded and strictly ordered' => static function (StoreFixture $f): void {
                 $admin = $f->failures ?? throw new RuntimeException('Missing failure capability.');
@@ -328,6 +332,27 @@ final class StoreConformance
                     self::check($admin->discard($failure), 'Discard failed.');
                 }
                 self::check($admin->failures() === [], 'Discarded records remained visible.');
+                self::check($f->outbox->claim(10) === null, 'Discarded page records were redelivered.');
+                $f->setTime(self::at(10));
+                self::check($f->outbox->claim(10) === null && $admin->failures() === [], 'Discarded page records reappeared at their former lease deadline.');
+            },
+            'store: final allowed acquisition retains settlement authority' => static function (StoreFixture $f): void {
+                $admin = $f->failures ?? throw new RuntimeException('Missing failure capability.');
+                $expected = self::stage($f, 'final-attempt');
+                $first = self::claim($f, 5);
+                self::check($first->attempt === 1 && self::sameOccurrence($first->occurrence, $expected), 'Incorrect first acquisition.');
+                self::check($f->outbox->release($first), 'First release failed.');
+                $last = self::claim($f, 5);
+                self::check($last->attempt === 2 && $last->token !== $first->token && $last->leaseUntil == self::at(5) && self::sameOccurrence($last->occurrence, $expected), 'Final acquisition changed identity or deadline.');
+                $f->setTime(self::at(1, 500000));
+                $renewed = $f->outbox->renew($last, 10);
+                self::check($renewed !== null && $renewed->token === $last->token && $renewed->attempt === 2 && $renewed->leaseUntil == self::at(11, 500000) && self::sameOccurrence($renewed->occurrence, $expected), 'Final acquisition could not renew.');
+                $f->setTime(self::at(5));
+                self::check($f->outbox->claim(5) === null && $admin->failure($expected->id) === null, 'Renewed final acquisition was prematurely quarantined.');
+                self::check($f->outbox->acknowledge($last), 'Final acquisition could not acknowledge.');
+                self::rejectAcquisitions($f, [$first, $last]);
+                $f->setTime(self::at(11, 500000));
+                self::check($f->outbox->claim(5) === null && $admin->failure($expected->id) === null, 'Acknowledged final acquisition reappeared.');
             },
         ]);
     }
