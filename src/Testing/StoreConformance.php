@@ -167,6 +167,14 @@ final class StoreConformance
                 self::check($b->attempt === 2 && $b->token !== $a->token && $b->leaseUntil == self::at(10, 900000) && self::sameOccurrence($b->occurrence, $expected), 'Redelivery identity/attempt is wrong.');
                 self::check($f->outbox->renew($a, 5) === null && !$f->outbox->release($a) && !$f->outbox->acknowledge($a), 'Stale token retained authority.');
                 self::check($f->outbox->acknowledge($b) && $f->outbox->claim(5) === null, 'Current acknowledgement did not settle.');
+                // A still-leased record is invisible to an immediate claim.
+                // Check ownership before expiry and then verify terminal
+                // settlement at the original deadline.
+                self::check($f->outbox->renew($b, 5) === null, 'Acknowledged acquisition could renew.');
+                self::check(!$f->outbox->release($b), 'Acknowledged acquisition could release.');
+                self::check(!$f->outbox->acknowledge($b), 'Acknowledged acquisition could acknowledge again.');
+                $f->setTime(self::at(10, 900000));
+                self::check($f->outbox->claim(5) === null, 'Acknowledged occurrence was redelivered.');
             },
             'store: renewal and delayed release' => static function (StoreFixture $f): void {
                 $expected = self::stage($f, 'renew');

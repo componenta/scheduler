@@ -236,6 +236,10 @@ function conformanceFaultCases(): array
                 ['acknowledge', 2, $flip, 'Stale token retained authority.'],
                 ['acknowledge', 3, $flip, 'Current acknowledgement did not settle.'],
                 ['claim', 4, $ghost, 'Current acknowledgement did not settle.'],
+                ['renew', 2, $ghost, 'Acknowledged acquisition could renew.'],
+                ['release', 2, $flip, 'Acknowledged acquisition could release.'],
+                ['acknowledge', 4, $flip, 'Acknowledged acquisition could acknowledge again.'],
+                ['claim', 5, $ghost, 'Acknowledged occurrence was redelivered.'],
             ],
             'store: renewal and delayed release' => [
                 ['claim', 1, $wrongPayload, 'Incorrect initial renewal acquisition.'],

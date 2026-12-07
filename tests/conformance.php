@@ -108,6 +108,29 @@ function conformanceCases(): array
             $case = StoreConformance::coreCases($fresh)['store: lease expiry and fencing'];
             $error = throws(\RuntimeException::class, $case);
             same($error->getMessage(), 'Expired acknowledgement must fail.');
+        }, 'conformance detects acknowledgement that leaves an occurrence recoverable' => static function () use ($factory): void {
+            foreach ([false, true] as $defer) {
+                $fresh = static function () use ($factory, $defer): StoreFixture {
+                    $fixture = $factory();
+                    $broken = new class($fixture->outbox, $defer) implements OutboxStoreInterface {
+                        public function __construct(private OutboxStoreInterface $inner, private bool $defer) {}
+                        public function claim(int $leaseSeconds): ?Delivery { return $this->inner->claim($leaseSeconds); }
+                        public function renew(Delivery $delivery, int $leaseSeconds): ?Delivery { return $this->inner->renew($delivery, $leaseSeconds); }
+                        public function acknowledge(Delivery $delivery): bool
+                        {
+                            // Correctly reject expired/stale claims, but falsely
+                            // report settlement for a live acquisition. In the
+                            // second variant ownership is revoked by release,
+                            // while the occurrence remains due at the deadline.
+                            return $this->defer ? $this->inner->release($delivery, 5) : $this->inner->renew($delivery, 1) !== null;
+                        }
+                        public function release(Delivery $delivery, int $delaySeconds = 0): bool { return $this->inner->release($delivery, $delaySeconds); }
+                    };
+                    return new StoreFixture($fixture->schedules, $broken, $fixture->setTime(...));
+                };
+                $case = StoreConformance::coreCases($fresh)['store: lease expiry and fencing'];
+                same(throws(\RuntimeException::class, $case)->getMessage(), $defer ? 'Acknowledged occurrence was redelivered.' : 'Acknowledged acquisition could renew.');
+            }
         }],
     );
 }

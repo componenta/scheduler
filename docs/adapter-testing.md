@@ -138,3 +138,10 @@ all four acquisitions across two delivery cycles and rejects stale operations
 after redrive. Adjacent-token inequality alone is insufficient: the stateful
 negative control alternates between two tokens per occurrence (ABA) and would
 allow an earlier holder to settle a later acquisition.
+
+A successful acknowledgement is also tested before and at the original lease
+expiry: the acknowledged token must no longer renew, release or acknowledge,
+and the occurrence must not become claimable when the former lease expires.
+Negative controls cover both a false success that preserves ownership and a
+false success that revokes ownership but defers the occurrence instead of
+settling it. An immediate empty claim alone cannot prove terminal settlement.
