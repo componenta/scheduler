@@ -284,6 +284,23 @@ for an original n-run plan. Later ticks apply the normal missed-run policy to
 the remaining cursor. This cannot guarantee fairness or progress when even one
 occurrence cannot fit, and does not attempt to maximize batch utilization.
 
+The optional positive `maxPlannedRunsPerTick` argument is an aggregate
+planning-slot budget, independent of both per-task and due-page limits.
+Null preserves the previous behavior. Validate it before observing time or
+storage. Validate the entire due page before any mutation, including the tail
+that may be deferred. For each examined snapshot, the planner receives the
+minimum of the per-task limit and remaining slots. A successful proposal
+consumes its full original run count (zero for an empty plan), regardless of
+the subsequent commit or reduced-prefix result. A handled planning failure
+consumes its full granted allowance because it may already have done work.
+Once the budget reaches zero, no further snapshots are planned; the remaining
+selected snapshots are unchanged. `TickReport::examined` counts processed
+snapshots only, and `deferred` counts selected but unexamined snapshots.
+Their sum equals the validated page length; the original examined-outcome
+equation still holds. This budget does not bound cron/composition searches,
+opaque callback cost, bytes, elapsed time or the total number of commit
+attempts. It does not impose a new store requirement.
+
 A tick is not a global transaction. If an exception interrupts the second
 schedule, a prior schedule's committed outbox rows remain recoverable.
 

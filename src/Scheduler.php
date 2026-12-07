@@ -79,9 +79,10 @@ final readonly class Scheduler
     }
 
     /** Sample the clock once. Commit each due snapshot successfully at most once in this tick. */
-    public function tick(int $limit = 100, int $maxRunsPerTask = 100): TickReport
+    public function tick(int $limit = 100, int $maxRunsPerTask = 100, ?int $maxPlannedRunsPerTick = null): TickReport
     {
-        if (!$this->planner->limits->acceptsScheduleLimit($limit) || !$this->planner->limits->acceptsRunLimit($maxRunsPerTask)) {
+        if (!$this->planner->limits->acceptsScheduleLimit($limit) || !$this->planner->limits->acceptsRunLimit($maxRunsPerTask) ||
+            ($maxPlannedRunsPerTick !== null && $maxPlannedRunsPerTick < 1)) {
             throw new InvalidArgumentException('Tick limits exceed the configured positive range.');
         }
         $now = Time::at(Time::second($this->clock->now()));
@@ -103,11 +104,17 @@ final readonly class Scheduler
             $seen[$state->task->id] = true;
             $previous = $state;
         }
-        $advanced = $staged = $conflicts = $blocked = 0;
+        $examined = $advanced = $staged = $conflicts = $blocked = 0;
+        $remaining = $maxPlannedRunsPerTick;
         $failures = [];
         foreach ($states as $state) {
+            if ($remaining === 0) {
+                break;
+            }
+            ++$examined;
+            $allowance = $remaining === null ? $maxRunsPerTask : min($remaining, $maxRunsPerTask);
             try {
-                $plan = $this->planner->plan($state, $now, $maxRunsPerTask);
+                $plan = $this->planner->plan($state, $now, $allowance);
             } catch (Throwable $failure) {
                 if ($this->failurePolicy === PlanningFailurePolicy::FailFast) {
                     throw $failure;
@@ -117,8 +124,17 @@ final readonly class Scheduler
                 } catch (Throwable $recoveryFailure) {
                     throw new PlanningRecoveryException($failure, $recoveryFailure);
                 }
+                // A failed plan may already have consumed its entire allowance.
+                if ($remaining !== null) {
+                    $remaining -= $allowance;
+                }
                 $failures[] = new PlanningFailure($state->task->id, $state->revision, $failure, $paused);
                 continue;
+            }
+            if ($remaining !== null) {
+                // Charge the original proposal even if storage later rejects or
+                // reduces it. Only planning slots, not commit attempts, are bounded.
+                $remaining -= count($plan->runTimes);
             }
             while (true) {
                 $runs = count($plan->runTimes);
@@ -141,6 +157,6 @@ final readonly class Scheduler
                 case CommitResult::Capacity: ++$blocked; break;
             }
         }
-        return new TickReport($now, count($states), $advanced, $staged, $conflicts, $blocked, $failures);
+        return new TickReport($now, $examined, $advanced, $staged, $conflicts, $blocked, $failures, count($states) - $examined);
     }
 }

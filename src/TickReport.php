@@ -19,6 +19,8 @@ final readonly class TickReport
         public int $conflicts,
         public int $capacityBlocked,
         public array $planningFailures = [],
+        /** Snapshots selected but not examined because the aggregate budget ran out. */
+        public int $deferred = 0,
     ) {
         $this->planningFailed = count($planningFailures);
     }

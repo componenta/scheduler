@@ -255,7 +255,17 @@ positive count limits (10,000 each by default); each accepts null to
 disable its count cap. No tombstone eviction or generation reuse is
 introduced. Disabling caps requires a trusted workload and external
 resource controls.
-`TickReport` describes only successfully confirmed state changes. A competing
+An optional third tick argument, `maxPlannedRunsPerTick`, bounds aggregate
+planning slots across the selected due page. For example,
+`$scheduler->tick(limit: 100, maxRunsPerTask: 20, maxPlannedRunsPerTick: 500)`.
+The positive budget charges each original plan's run count even if storage
+rejects or reduces it, and charges the full requested allowance on a handled
+planning failure. Empty plans consume no slots. Once exhausted, remaining
+selected snapshots are deferred unchanged; `TickReport::$deferred` counts them.
+Null (default) retains the prior behavior. This is not a wall-time, byte,
+schedule callback, or storage-transaction budget.
+
+`TickReport` describes confirmed state changes and final per-snapshot outcomes. A competing
 commit or full outbox has no effect on that schedule and is counted separately.
 A thrown error aborts the remaining tick by default; earlier confirmed commits remain.
 A capacity rejection is batch-atomic, so reduce `maxRunsPerTask` when a store's
