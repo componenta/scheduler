@@ -44,11 +44,21 @@ file merely to get a green result. A sample of hand-selected mutants is not
 an Infection MSI measurement.
 
 The normal CI matrix collects coverage on Linux/PHP 8.4 only. Mutation testing
-runs on changes to its own configuration/workflow, mutation-focused tests
-(`tests/mutation-*.php`), conformance tests or the portable conformance
-helpers, changes to the composition engine or graph tests, or by `workflow_dispatch` from the Actions tab. The job has a 90-minute upper time budget; cancellation,
+runs on branch pushes changing any production source, tests, Composer
+manifest/lock, PHPUnit configuration or its own configuration/workflow.
+Documentation-only branch pushes do not schedule it. A newer run on the same
+branch may cancel obsolete work; tag runs use their own concurrency group
+without cancelling an active run. Every tag push also triggers mutation testing
+independently of path filters. Manual dispatch remains available.
+
+Before publishing a release, verify successful CI (including coverage) and
+Infection runs for the exact release commit SHA, not merely the latest green
+run on a branch. Both configured mutation thresholds must pass. If a candidate
+has no completed run, dispatch the workflow on that ref or use its tag run
+and inspect its artifacts. The job has a 90-minute upper time budget; cancellation,
 missing artifacts and incomplete execution are not valid quality evidence.
-The workflow avoids scheduling a full mutation run on every ordinary commit.
+This is a release acceptance procedure, not a server-side restriction on
+manual tag/release creation; repository protection rules are configured separately.
 
 References: [PHPUnit coverage metrics](https://docs.phpunit.de/en/12.5/code-coverage.html),
 [Infection CLI and MSI](https://infection.github.io/guide/command-line-options.html),

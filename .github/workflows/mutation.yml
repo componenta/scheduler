@@ -2,17 +2,21 @@ name: Mutation testing
 on:
   workflow_dispatch:
   push:
+    branches:
+      - '**'
+    tags:
+      - '**'
     paths:
       - '.github/workflows/mutation.yml'
+      - 'composer.json'
+      - 'composer.lock'
+      - 'phpunit.xml.dist'
       - 'infection.json5.dist'
-      - 'tests/mutation-*.php'
-      - 'tests/conformance*.php'
-      - 'src/Testing/**'
-      - 'src/CompositeSchedule.php'
-      - 'src/BoundedSchedule.php'
-      - 'src/ExcludedSchedule.php'
-      - 'src/Internal/CompositionSearch.php'
-      - 'tests/*-graph.php'
+      - 'src/**'
+      - 'tests/**'
+concurrency:
+  group: mutation-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 permissions:
   contents: read
 jobs:
