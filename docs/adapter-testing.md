@@ -31,7 +31,12 @@ calendar policies, deduplication of a non-transition occurrence, exclusions
 and bounds after registration,
 due reads, pause/resume and exhaustion. All six staged occurrences must retain
 their identities and payloads. This finite profile is not a proof of arbitrary
-codec equivalence or real restart durability.
+codec equivalence or real restart durability. Negative controls independently
+corrupt due-page length, stored metadata and recurrence behavior at each
+lifecycle observation, publication content and settlement outcomes. Additional
+controls return incorrect results at only one exact or fractional lookup
+boundary, so a one-direction-only or incomplete reverse search check cannot
+silently pass.
 
 The conditional-pause profile exercises the exact observed generation and
 revision, retained cursor and staged occurrences, invalidation of pre-pause
