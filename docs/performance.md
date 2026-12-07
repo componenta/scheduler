@@ -192,3 +192,37 @@ requests, so large exclusion lists cannot bypass the default. Materialized
 input collections have no artificial count caps, but their construction
 still consumes memory and sorting work. The streamed exclusion factory
 bounds input consumption independently of lookup budgets.
+
+## Failure-page scans
+
+MemoryStore lazily builds a binary-sorted list of failure IDs on the first
+page read. It invalidates the derived list on successful quarantine, redrive
+or discard. Reading subsequent pages while membership is unchanged uses
+an upper-bound binary search and a slice of the packed key list rather than
+re-sorting every failure. The first page after a membership change retains
+the O(n log n) sorting cost. A warm page uses O(log n + k) search/output
+work for k returned records, with O(n) retained ID references. Pages remain
+advisory; this does not create an immutable snapshot across requests.
+
+Reproduce with PHP 8.4+:
+
+```sh
+php -d opcache.enable_cli=0 benchmarks/FailurePages.php 30000 100 3
+php -d opcache.enable_cli=0 benchmarks/FailurePages.php 30000 100 3 /path/to/older/checkout
+```
+
+The benchmark builds real quarantined occurrences through the public API,
+measures the cold first page separately, and checks count, strict binary
+ordering and the SHA-256 digest of every full scan. Local PHP 8.4.24 CLI,
+OPcache disabled; 100 records/page:
+
+| Failure count | Old median scan | New median scan | Old/new cold first page |
+| --- | ---: | ---: | ---: |
+| 1,000 (5 scans) | 1.550 ms | 0.158 ms | 0.208 / 0.129 ms |
+| 30,000 (3 scans) | 1,989.297 ms | 10.149 ms | 6.258 / 6.695 ms |
+
+The 30,000-ID scan digest matched in both implementations. The additional
+retained heap was 528,440 bytes (about 516 KiB) at 30,000 IDs and 20,536
+bytes at 1,000 IDs. These are local stable-membership measurements, not
+latency guarantees. A write-heavy workload that changes membership before
+every read still needs repeated sorting. No wall-clock gate is imposed.

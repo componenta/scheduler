@@ -513,3 +513,32 @@ target. No thresholds or mutator exclusions were changed.
   interactions were tested locally, and the complete 205-scenario
   checkout requires CI. No scheduler runtime logic, dependencies or
   quality thresholds changed.
+
+## Failure pagination follow-up
+
+- Base bac3078d3ce940473519550076d254a3e72c85f9 passed
+  [CI run 47710738351](https://github.com/componenta/scheduler/actions/runs/47710738351):
+  205 scenarios, three platform configurations, PHPStan max, PHPBench and
+  1280/1292 executable lines (99.0712%).
+  [Infection run 47710738421](https://github.com/componenta/scheduler/actions/runs/47710738421):
+  2741 generated, 2386 killed, 310 escaped, 7 uncovered, 34 timed out,
+  4 errored; MSI 87.19%. Both 90% mutation gates remain unmet.
+- Removed repeated full sorting and prefix scans from unchanged failure
+  membership. The derived sorted key list is invalidated on every successful
+  membership transition. A regression scenario uses an independent
+  sort/filter/slice model over 257 occurrences, all their IDs, absent
+  cursors and binary strings, and reads between discard, redrive and
+  subsequent quarantine operations. Existing failure snapshots are retained
+  and generation fencing is unchanged.
+- Ten selected modifications (three missing invalidations, reversed order,
+  inclusive/reversed cursor, larger/smaller limit and wrong slice offsets)
+  were independently detected by the new test without timeout. Original
+  bytes were restored after each probe. This is not a full MSI estimate.
+- Ran the available restored PHP 8.4.24 standalone suite: 182 scenarios,
+  zero failures or runtime diagnostics; 95 available PHP files linted.
+  The original MemoryStore blob matches the published base; the local
+  restored checkout still lacks some previously published tests and has
+  an older conformance helper. Full current 206-case validation and
+  mutation metrics require CI. See performance.md for measured scans
+  and the new standalone benchmark. No API, dependencies, mutation
+  configuration or thresholds changed.

@@ -29,6 +29,8 @@ final class MemoryStore implements ConditionalPauseStoreInterface, OutboxStoreIn
     private readonly PendingIndex $pendingIndex;
     /** @var array<string, FailedOccurrence> */
     private array $failed = [];
+    /** @var list<string>|null Derived binary-ordered keys; invalidated on membership changes. */
+    private ?array $failureOrder = null;
     private int $leaseClock = 0;
     private int $claimSequence = 0;
     public int $pendingCount { get => count($this->outbox); }
@@ -289,6 +291,9 @@ final class MemoryStore implements ConditionalPauseStoreInterface, OutboxStoreIn
     /** @param array<string, FailedOccurrence> $exhausted */
     private function quarantine(array $exhausted): void
     {
+        if ($exhausted !== []) {
+            $this->failureOrder = null;
+        }
         foreach ($exhausted as $id => $failure) {
             $this->failed[$id] = $failure;
             $this->removePending($id);
@@ -328,17 +333,28 @@ final class MemoryStore implements ConditionalPauseStoreInterface, OutboxStoreIn
         if ($limit < 1 || $limit > 1000) {
             throw new InvalidArgumentException('Invalid failure page limit.');
         }
-        $ids = array_keys($this->failed);
-        sort($ids, SORT_STRING);
+        if ($this->failureOrder === null) {
+            $ids = array_keys($this->failed);
+            sort($ids, SORT_STRING);
+            $this->failureOrder = $ids;
+        }
+        $ids = $this->failureOrder;
+        $low = 0;
+        if ($afterId !== null) {
+            // Upper bound also accepts cursors which are not stored IDs.
+            $high = count($ids);
+            while ($low < $high) {
+                $mid = $low + intdiv($high - $low, 2);
+                if (strcmp($ids[$mid], $afterId) <= 0) {
+                    $low = $mid + 1;
+                } else {
+                    $high = $mid;
+                }
+            }
+        }
         $page = [];
-        foreach ($ids as $id) {
-            if ($afterId !== null && strcmp($id, $afterId) <= 0) {
-                continue;
-            }
+        foreach (array_slice($ids, $low, $limit) as $id) {
             $page[] = $this->failed[$id];
-            if (count($page) === $limit) {
-                break;
-            }
         }
         return $page;
     }
@@ -352,6 +368,7 @@ final class MemoryStore implements ConditionalPauseStoreInterface, OutboxStoreIn
         }
         $entry = new PendingOccurrence($stored->occurrence, Time::MIN);
         unset($this->failed[$id]);
+        $this->failureOrder = null;
         $this->appendPending($id, $entry);
         return true;
     }
@@ -364,6 +381,7 @@ final class MemoryStore implements ConditionalPauseStoreInterface, OutboxStoreIn
             return false;
         }
         unset($this->failed[$id]);
+        $this->failureOrder = null;
         return true;
     }
 
