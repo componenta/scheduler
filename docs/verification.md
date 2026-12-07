@@ -810,3 +810,36 @@ target. No thresholds or mutator exclusions were changed.
   local Composer and coverage extensions are unavailable. Distributed
   storage and real restart durability remain outside this reference
   adapter's verified scope.
+
+
+## Post-isolation mutation review
+
+- Commit ce5f5578c74c12e4137134c317f2d131141ade5b passed
+  [CI run 47895336015](https://github.com/componenta/scheduler/actions/runs/47895336015):
+  274 cases, zero standalone failures or diagnostics, three platforms,
+  cold-autoload regression, PHPStan max, 18 benchmark smoke subjects,
+  and 1611/1622 executable lines (99.3218%).
+- [Infection run 47895335874](https://github.com/componenta/scheduler/actions/runs/47895335874)
+  failed its unchanged gates: 3360 generated, 2981 killed, 319 escaped,
+  11 uncovered, 4 errors, 45 timeouts, MSI 88.84%, covered MSI 89.13%.
+  The detailed error report identifies four mutations of the composition-node
+  dispatch predicate. They terminate the mutated test process without a normal
+  PHPUnit result; their precise termination mechanism is not established by
+  that report.
+- Independently recovered all 66 PHP source files from the exact successful
+  coverage artifact and compared their Git blob-SHA/path manifest digest
+  (a8c8bce81b51bca6) with the published tree. Added two scenarios checking
+  restoration of the caller's GC setting around conditional pause and lease
+  settlement (including rejected/throwing operations), and a Fiber-interleaved
+  clock observation. Two additional scenarios corrupt public bounded-profile
+  metadata, stale settlement responses, and observations exactly at the
+  former lease deadline. The four named tests passed on PHP 8.4.24 with a
+  local standalone harness using the source files and equivalent test
+  fixture helpers; Composer/PHPUnit are unavailable locally.
+- Individually applied 61 previously escaped mutations from the retained
+  detailed log. The focused tests detected 40 (all eight checked GC
+  restoration mutations and 32 mutations of portable bounded observations).
+  Remaining 21 were not detected by these focused tests. Restored source
+  bytes after every mutation and reran the four tests successfully. This
+  is not a new complete MSI measurement. No source, dependency, timeout
+  classification, mutator exclusion or threshold is changed in this revision.
