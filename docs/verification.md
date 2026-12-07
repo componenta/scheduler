@@ -674,3 +674,35 @@ target. No thresholds or mutator exclusions were changed.
   2775 generated, 2416 killed, 311 escaped, 7 uncovered, 4 errors and
   37 timeouts, MSI 87.21%. The subsequent AVL mutation run was still
   executing at the time of this check. Both 90% gates remain in force.
+
+## Policy boundaries and bounded recovery oracle
+
+- Commit a5c30f70cacdc38a05a09497cc7731af075aa4c6 passed
+  [CI run 47817354205](https://github.com/componenta/scheduler/actions/runs/47817354205):
+  218 scenarios, all three platform configurations, PHPStan max, PHPBench
+  smoke and 1402/1414 executable lines (99.1513%).
+- Added three focused boundary scenarios derived from actual escaped
+  production mutants in run 47812277838: smallest and largest supported
+  finite policies; nested budgets through all built-in wrapper types;
+  negative local day arithmetic at the epoch, using fixed offsets with
+  seconds and offsets exceeding one day. The latter compares 2,892
+  next/previous pairs against an independent minute-set oracle.
+  All fourteen selected changes were individually detected, including
+  six invalid endpoint rejections, five opaque-leaf/fast-path mistakes
+  and three negative-day arithmetic errors.
+- Added a public state-machine oracle for combined maintenance budgets:
+  4,000 mixed operations each for unlimited, 1/1 and 7/3 promotion and
+  quarantine policies, with bounded attempts and shared capacity. The
+  model uses insertion order rather than the implementation's indexes.
+  Checks include exact eligible prefix, required progress, unique
+  acquisition and failure generations, fractional lease expiry, rollback,
+  capacity rejection, retirement, redrive, discard, page order and full
+  drain. Seven additional independently applied index/ownership/maintenance
+  modifications were detected without timeouts. Original source bytes
+  restored after every probe; these probes are not an Infection MSI estimate.
+- Local PHP 8.4.24: 198 available scenarios, zero failures or runtime
+  diagnostics, 105 PHP files linted. The restored checkout lacks some
+  earlier published tests, so full 222-case validation requires CI.
+  No runtime source, public contract, dependency, threshold or mutation
+  exclusion changed. At audit start the two newest mutation runs were
+  still in progress; the last completed MSI was 87.21%, below 90%.
