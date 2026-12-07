@@ -648,3 +648,29 @@ target. No thresholds or mutator exclusions were changed.
   linted both edited files and reran all 193 available local scenarios on
   PHP 8.4.24 (zero failures, zero diagnostics). Full current-suite and
   PHPStan confirmation require the new CI run.
+
+## Public readiness equivalence check
+
+- Commit e69b434cf55754f635124610b1af8fdb0973f977 passed
+  [CI run 47816416078](https://github.com/componenta/scheduler/actions/runs/47816416078):
+  217 scenarios, all three platform configurations, PHPStan max, PHPBench
+  smoke and 1402/1414 executable lines (99.1513%). The static-analysis
+  correction did not change scheduling semantics.
+- Added a deterministic public-API differential trace comparing eager
+  readiness and two finite promotion budgets (1 and 7), with no attempt
+  or quarantine ceiling. All three stores execute the same 6,000 mixed
+  operations plus initial mass acquisition and final drain. Compare exact
+  occurrence transport values, acquisition count, microsecond deadline,
+  and acknowledgement/release/renewal outcomes. Each authority uses its
+  own opaque lease tokens. Clock steps include rollback and exact lease
+  boundaries. Check pending and failed counts throughout, and require
+  complete ordered drain. This complements the independent tree/map
+  models, rather than treating the eager implementation as a proof of
+  correctness on its own.
+- Local PHP 8.4.24: 194 available standalone scenarios, zero failures or
+  diagnostics; 103 PHP files linted. The local checkout lacks some earlier
+  tests; full 218-case validation requires CI.
+- Mutation run 47812277838 on c2eca21842b9236a0b0c1ce16004f53a00bdf7ac:
+  2775 generated, 2416 killed, 311 escaped, 7 uncovered, 4 errors and
+  37 timeouts, MSI 87.21%. The subsequent AVL mutation run was still
+  executing at the time of this check. Both 90% gates remain in force.
