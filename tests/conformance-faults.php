@@ -32,7 +32,7 @@ final class StoreFaultProbe implements ScheduleStoreInterface, OutboxStoreInterf
         } catch (Throwable $failure) {
             $actual = $failure;
         }
-        $result = ($this->alter)($method, $ordinal, $actual);
+        $result = ($this->alter)($method, $ordinal, $actual, $arguments);
         if ($result instanceof Throwable) {
             throw $result;
         }
@@ -270,6 +270,7 @@ function conformanceFaultCases(): array
                 ['renew', 2, $attempt, 'Renewal trusted caller snapshot metadata.'],
                 ['renew', 2, $deadline, 'Renewal trusted caller snapshot metadata.'],
                 ['renew', 2, $wrongPayload, 'Renewal trusted caller snapshot metadata.'],
+                ['renew', 2, static fn (Delivery $d) => new Delivery($d->occurrence, 'wrong-token', $d->leaseUntil, $d->attempt), 'Renewal trusted caller snapshot metadata.'],
                 ['renew', 3, $ghost, 'Caller deadline extended an expired claim.'],
                 ['release', 2, $flip, 'Caller deadline extended an expired claim.'],
                 ['acknowledge', 2, $flip, 'Caller deadline extended an expired claim.'],
@@ -285,6 +286,7 @@ function conformanceFaultCases(): array
                 ['claim', 1, $deadline, 'Incorrect initial acquisition.'],
                 ['release', 1, $flip, 'Initial release failed.'],
                 ['claim', 2, $wrongPayload, 'Incorrect second acquisition.'],
+                ['claim', 2, $attempt, 'Incorrect second acquisition.'],
                 ['claim', 2, $deadline, 'Incorrect second acquisition.'],
                 ['claim', 3, $attempt, 'Incorrect third acquisition.'],
                 ['claim', 3, $wrongPayload, 'Incorrect third acquisition.'],
@@ -355,6 +357,8 @@ function conformanceFaultCases(): array
                 ['claim', 6, $ghost, 'Second failure was not quarantined.'],
                 ['failure', 3, static fn () => null, 'Missing second failure.'],
                 ['failure', 3, $wrongFailurePayload, 'Second failure snapshot changed.'],
+                ['failure', 3, static fn (FailedOccurrence $f) => new FailedOccurrence($f->occurrence, $f->failureId, 3, $f->failedAt), 'Second failure snapshot changed.'],
+                ['failure', 3, static fn (FailedOccurrence $f) => new FailedOccurrence($f->occurrence, $f->failureId, $f->attempts, $f->failedAt->modify('+1 second')), 'Second failure snapshot changed.'],
                 ['discard', 1, $flip, 'Old failure can settle a new generation.'],
                 ['redrive', 3, $flip, 'Old failure can settle a new generation.'],
                 ['discard', 2, $flip, 'Discard failed.'],
