@@ -14,6 +14,37 @@ use DateTimeZone;
 function cronLimitCases(): array
 {
     return [
+        'cron maps a historical sub-minute timezone gap at its exact first valid second' => static function (): void {
+            $zone = new DateTimeZone('Africa/Monrovia');
+            $expression = '0,44,45 0 * * *';
+            $mapped = new CronSchedule($expression, $zone, CronGapPolicy::AtTransition);
+            $normal = new CronSchedule($expression, $zone);
+            $change = ts(at('1972-01-07T00:44:30Z'));
+            $later = ts(at('1972-01-07T00:45:00Z'));
+            $earlier = ts(at('1972-01-06T01:29:30Z'));
+            same(ts($mapped->nextRunAfter(at($change - 1))), $change);
+            same(ts($mapped->nextRunAfter(at($change))), $later);
+            same(ts($mapped->previousRunAtOrBefore(at($change - 1))), $earlier);
+            same(ts($mapped->previousRunAtOrBefore(at($change))), $change);
+            same(ts($mapped->previousRunAtOrBefore(at($later - 1))), $change);
+            same(ts($mapped->previousRunAtOrBefore(at($later))), $later);
+            same(ts($normal->nextRunAfter(at($change - 1))), $later);
+            same(ts($normal->previousRunAtOrBefore(at($change))), $earlier);
+        },
+        'cron fixed negative offset keeps virtual local midnight inside the supported UTC domain' => static function (): void {
+            $zone = new DateTimeZone('-00:00:23');
+            foreach (CronGapPolicy::cases() as $gap) {
+                foreach (CronFoldPolicy::cases() as $fold) {
+                    $cron = CronSchedule::daily(0, 0, $zone, $gap, $fold, 1);
+                    same(ts($cron->nextRunAfter(at(0))), 23);
+                    same(ts($cron->nextRunAfter(at(22))), 23);
+                    same($cron->previousRunAtOrBefore(at(22)), null);
+                    same(ts($cron->previousRunAtOrBefore(at(23))), 23);
+                    same(ts($cron->nextRunAfter(at(23))), 86423);
+                    same(ts($cron->previousRunAtOrBefore(at(86422))), 23);
+                }
+            }
+        },
         'cron horizon has inclusive exact boundaries in both search directions' => static function (): void {
             foreach ([0, -1] as $bad) {
                 throws(InvalidScheduleException::class, static fn () => new CronSchedule('0 0 * * *', maxSearchDays: $bad));

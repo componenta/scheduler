@@ -4,7 +4,7 @@ Independent PHP scheduling core with explicit time semantics, bounded catch-up,
 atomic occurrence staging and recoverable publication. The runtime depends only
 on PSR-20, not on a framework, queue, database or process supervisor.
 
-**Development preview:** the included `MemoryStore` is process-local. Durable
+The included `MemoryStore` is process-local. Durable
 scheduling and cross-process coordination require a transactional store adapter.
 Do not use a new in-memory store on each invocation of system cron if schedule
 progress must survive restarts.

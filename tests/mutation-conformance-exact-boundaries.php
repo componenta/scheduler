@@ -13,6 +13,28 @@ use RuntimeException;
 function conformanceExactBoundaryCases(): array
 {
     return [
+        'core store conformance accepts adapters at the documented minimum capacity' => static function (): void {
+            $fresh = static function (): StoreFixture {
+                $clock = new TestClock(at(1767225500));
+                $store = new \Componenta\Scheduler\MemoryStore(
+                    $clock,
+                    outboxCapacity: 3,
+                    retiredCapacity: 2,
+                    maxDeliveryAttempts: 3,
+                );
+                return new StoreFixture(
+                    $store,
+                    $store,
+                    static function (DateTimeImmutable $time) use ($clock): void { $clock->time = $time; },
+                    $store,
+                );
+            };
+            $cases = StoreConformance::coreCases($fresh);
+            same(count($cases) > 0, true);
+            foreach ($cases as $case) {
+                $case();
+            }
+        },
         'conformance detects acceptance of each exact first invalid duration' => static function (): void {
             foreach ([
                 ['claim', 0, 0, null],
