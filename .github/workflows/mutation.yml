@@ -28,11 +28,13 @@ jobs:
       - uses: shivammathur/setup-php@v2
         with:
           php-version: '8.4'
-          extensions: dom, mbstring, xml, xmlwriter
+          extensions: dom, mbstring, pcntl, xml, xmlwriter
           tools: composer:v2
           coverage: pcov
       - run: composer install --no-interaction --prefer-dist --no-plugins --no-scripts
-      - run: composer mutate
+      # Every fixture exercises finite work. Surface a stuck scenario as a
+      # named PHPUnit failure before Infection's worker-wide deadline.
+      - run: composer mutate -- "--test-framework-options=--enforce-time-limit --default-time-limit 25 --stop-on-risky"
       - name: Retain mutation reports
         if: always()
         uses: actions/upload-artifact@v4
