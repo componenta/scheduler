@@ -16,7 +16,11 @@ function deliveryLimitCases(): array
     return [
         'delivery policy distinguishes lease and delay limits and always enforces the epoch range' => static function (): void {
             $defaults = new DeliveryLimits();
-            same([$defaults->maxLeaseSeconds, $defaults->maxDelaySeconds], [604800, 604800]);
+            same(DeliveryLimits::DEFAULT_MAX_SECONDS, 604800);
+            same($defaults->maxLeaseSeconds, DeliveryLimits::DEFAULT_MAX_SECONDS);
+            same($defaults->maxDelaySeconds, DeliveryLimits::DEFAULT_MAX_SECONDS);
+            same($defaults->acceptsLease(604800), true);
+            same($defaults->acceptsLease(604801), false);
             foreach ([0, -1, Time::MAX + 1] as $bad) {
                 throws(InvalidArgumentException::class, static fn () => new DeliveryLimits(maxLeaseSeconds: $bad));
             }

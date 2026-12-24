@@ -210,9 +210,11 @@ commit of an otherwise current plan with too many runs returns Capacity.
 Plan values themselves enforce ordering, timestamps, active snapshots and
 cursor progress, not the operational count ceiling. Every call still has
 an explicit positive finite requested size. The staged counter is checked
-for integer exhaustion before committing a plan. The legacy MAX constants
-are default aliases, not universal maxima. Persistent adapters must expose
-and enforce their own practical batch budgets.
+for integer exhaustion before committing a plan. The defaults are
+`PlanningLimits::DEFAULT_MAX_SCHEDULES`, `PlanningLimits::DEFAULT_MAX_RUNS`
+and, for leases and retry delays, `DeliveryLimits::DEFAULT_MAX_SECONDS`.
+Read the configured policy instance for the effective limits. Persistent
+adapters must expose and enforce their own practical batch budgets.
 
 
 The default failure policy is `FailFast`, preserving existing behavior.

@@ -12,9 +12,6 @@ use InvalidArgumentException;
 /** Pure planning, with no side effects on stores or dispatchers. */
 final class Planner
 {
-    /** @deprecated Default policy ceiling, not a universal maximum. */
-    public const MAX_RUNS = PlanningLimits::DEFAULT_MAX_RUNS;
-
     public function __construct(public readonly PlanningLimits $limits = new PlanningLimits()) {}
 
     public function plan(ScheduleState $state, DateTimeImmutable $now, int $limit): SchedulePlan

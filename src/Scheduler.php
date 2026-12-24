@@ -15,9 +15,6 @@ use Throwable;
 
 final readonly class Scheduler
 {
-    /** @deprecated Default policy ceiling, not a universal maximum. */
-    public const MAX_SCHEDULES_PER_TICK = PlanningLimits::DEFAULT_MAX_SCHEDULES;
-
     private ?ConditionalPauseStoreInterface $pauseStore;
 
     public function __construct(

@@ -11,6 +11,16 @@ use InvalidArgumentException;
 function planningLimitCases(): array
 {
     return [
+        'planning limits expose the defaults on the policy and accept each upper endpoint' => static function (): void {
+            $limits = (new Planner())->limits;
+            same([PlanningLimits::DEFAULT_MAX_SCHEDULES, PlanningLimits::DEFAULT_MAX_RUNS], [1000, 1000]);
+            same($limits->maxSchedulesPerTick, PlanningLimits::DEFAULT_MAX_SCHEDULES);
+            same($limits->maxRunsPerTask, PlanningLimits::DEFAULT_MAX_RUNS);
+            same($limits->acceptsScheduleLimit(1000), true);
+            same($limits->acceptsScheduleLimit(1001), false);
+            same($limits->acceptsRunLimit(1000), true);
+            same($limits->acceptsRunLimit(1001), false);
+        },
         'custom planning caps permit larger explicit batches without weakening default validation' => static function (): void {
             foreach ([0, -1] as $bad) {
                 throws(InvalidArgumentException::class, static fn () => new PlanningLimits(maxSchedulesPerTick: $bad));

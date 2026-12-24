@@ -18,8 +18,6 @@ use Psr\Clock\ClockInterface;
 /** Process-local reference adapter. No durability or cross-process synchronization. */
 final class MemoryStore implements ConditionalPauseStoreInterface, PollingOutboxStoreInterface, FailedOutboxStoreInterface
 {
-    /** @deprecated Default policy ceiling, not a universal maximum. */
-    public const MAX_LEASE_SECONDS = DeliveryLimits::DEFAULT_MAX_SECONDS;
     /** @var array<string, ScheduleState> */
     private array $states = [];
     private readonly IndexedMinHeap $dueIndex;
